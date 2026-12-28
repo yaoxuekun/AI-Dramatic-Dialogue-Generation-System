@@ -1,13 +1,11 @@
 # Python AI 引擎 API 配置
-# 复制此文件为 api.yml 并填入你的 API Key
+# 复制此文件为 api.yml 并填写服务配置
 
 llm:
   api_key: "your_llm_api_key"
-  base_url: "https://open.bigmodel.cn/api/paas/v4"
-  model: "glm-5.3-flash"
-  # 按文本服务的文档设置可选参数。更换服务时可删除 extra_body。
-  extra_body:
-    reasoning_effort: low
+  # 使用其他 OpenAI 兼容服务时，填写该服务的 API 基础地址。
+  base_url: "https://api.openai.com/v1"
+  model: ""  # 填写服务商提供的模型 ID
 
 image:
   api_key: "your_image_api_key"

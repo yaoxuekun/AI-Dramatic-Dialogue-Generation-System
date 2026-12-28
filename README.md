@@ -124,7 +124,8 @@ cp python-ai/api.yml.example python-ai/api.yml
 - `fastapi-backend/.env` 填写 MySQL、Redis、RabbitMQ 连接信息并设置随机的 `jwt_secret`。使用上面的容器时，MySQL 用户与 RabbitMQ 用户均填 `aisay`，密码分别填写容器创建时设置的应用密码和 RabbitMQ 密码。
 - 根目录的 `config.txt` 供 AI 引擎读取数据库提示词、消费 RabbitMQ 任务和调用后端内部接口。MySQL 和 RabbitMQ 的连接信息（包括 RabbitMQ 的虚拟主机）应与 `.env` 一致。
 - `.env` 的 `internal_ai_token` 和 `config.txt` 的 `backend_internal.token` 应使用同一个随机值，与 `jwt_secret` 分开生成。可运行两次 `python -c "import secrets; print(secrets.token_hex(32))"`。
-- `python-ai/api.yml` 的 `llm` 和 `image` 分别填写文本与生图服务的 `api_key`、`base_url` 和 `model`。示例使用 `glm-5.3-flash` 与生图网关的 `gpt-image-2.6`。对话和剧本文本生成共用 `llm`。使用各自服务支持的 OpenAI 兼容地址和模型 ID，更换服务时按需调整 `extra_body`。已有的 `mimo` 配置也可继续使用。修改模型配置后重启 AI 引擎。
+- 对话和剧本文本生成共用 `python-ai/api.yml` 的 `llm`。填写 `api_key` 和所选模型的 `model` ID。直接使用 OpenAI 时，`base_url` 填 `https://api.openai.com/v1`。使用其他 OpenAI 兼容服务时，填写服务商提供的 API 基础地址，省略末尾的 `/chat/completions`。选择支持流式输出、JSON 模式和工具调用的模型。服务商要求额外请求参数时，可在 `llm.extra_body` 中配置。
+- 生图服务使用同一文件中的 `image`，单独填写 `api_key`、`base_url` 和 `model`。模板中的 `gpt-image-2.6` 是生图网关的模型示例。修改配置后重启 AI 引擎。
 - 后端和 AI 引擎共用 `fastapi-backend/.env` 中的 `storage_root_path`。自定义路径时，两个进程都需要能读写该目录。
 - 如果旧版曾将图片保存在 `backend/storage/generated-assets`，可将该目录复制到当前共用存储目录，保留文件的相对路径。
 
