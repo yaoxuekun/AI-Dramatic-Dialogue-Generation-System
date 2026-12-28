@@ -13,7 +13,7 @@ class RegisterRequest(BaseModel):
     @classmethod
     def validate_username(cls, v):
         # 只允许字母、数字、下划线
-        if not v.replace("——", "").isalnum():
+        if not all(char.isalnum() or char == "_" for char in v):
             raise ValueError("用户名只能包含字母、数字和下划线")
         return v
 

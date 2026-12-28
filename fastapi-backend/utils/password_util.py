@@ -1,15 +1,10 @@
-"""
-- 使用 passlib 的 BCrypt 算法
-- 实现 hash_password(plain_password) → 返回哈希
-- 实现 verify_password(plain_password, hashed_password) → 返回 bool
-"""
+"""生成密码哈希并验证已有密码。"""
 
 from passlib.context import CryptContext
 
-# 创建密码上下文对象
-# schemes: 指定使用的还算法（bcrypt 是当前最推荐的安全算法）
-# deprecated:"auto"表示自动处理已弃用的方案，方便未来升级
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+# bcrypt_sha256 保留 UTF-8 密码超过 bcrypt 的 72 字节上限的内容。
+# 继续验证数据库中已有的 bcrypt 哈希。
+pwd_context = CryptContext(schemes=["bcrypt_sha256", "bcrypt"], deprecated="auto")
 
 
 def hash_password(plain_password: str) -> str:

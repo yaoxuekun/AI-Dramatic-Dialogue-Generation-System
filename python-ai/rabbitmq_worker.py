@@ -23,6 +23,7 @@ from typing import Any
 
 # yaml：用于解析 config.txt 中的 YAML 格式配置
 import yaml
+from ai_runtime import require_llm_config
 
 # 从 story_ai 导入所有请求模型和生成函数
 from story_ai import (
@@ -134,6 +135,7 @@ def _consume_forever() -> None:
     parameters = pika.ConnectionParameters(
         host=config["host"],                              # RabbitMQ 主机地址
         port=config["port"],                              # RabbitMQ 端口
+        virtual_host=config["vhost"],
         credentials=credentials,                          # 认证凭据
         heartbeat=600,                                    # 心跳间隔 600 秒
         blocked_connection_timeout=300,                   # 阻塞连接超时 300 秒
@@ -266,6 +268,7 @@ def _handle_story_task(
     }
 
     try:
+        require_llm_config()
         task_type = task.get("taskType")
 
         # ── 剧情大纲生成 ──────────────────────────────────────
@@ -530,34 +533,19 @@ def _load_rabbitmq_config() -> dict[str, Any]:
     优先级：环境变量 > config.txt > 默认值。
 
     Returns:
-        dict: 包含 host、port、username、password 的配置字典。
+        dict: 包含 host、port、vhost、username、password 的配置字典。
     """
-    # 默认配置
-    config = {
-        "host": os.getenv("RABBITMQ_HOST", "127.0.0.1"),       # 默认本机
-        "port": int(os.getenv("RABBITMQ_PORT", "5672")),       # 默认端口
-        "username": os.getenv("RABBITMQ_USERNAME", "guest"),    # 默认用户名
-        "password": os.getenv("RABBITMQ_PASSWORD", "guest"),    # 默认密码
-    }
-
-    # 定位仓库根目录的 config.txt
+    rabbit_config = {}
     config_path = Path(__file__).resolve().parents[1] / "config.txt"
-    if not config_path.exists():
-        return config
+    if config_path.is_file():
+        raw_config = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+        rabbit_config = raw_config.get("rabbitmq") or {}
 
-    # 读取并解析 YAML 配置
-    raw_config = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
-    rabbit_config = raw_config.get("rabbitmq") or {}
-
-    # 解析 name-server 格式：host:port
-    name_server = rabbit_config.get("name-server")
-    if name_server:
-        host, _, port = str(name_server).partition(":")
-        config["host"] = host or config["host"]
-        config["port"] = int(port or config["port"])
-
-    # 覆盖用户名和密码
-    config["username"] = rabbit_config.get("username") or config["username"]
-    config["password"] = rabbit_config.get("password") or config["password"]
-
-    return config
+    host, _, port = str(rabbit_config.get("name-server") or "").partition(":")
+    return {
+        "host": os.getenv("RABBITMQ_HOST", host or "127.0.0.1"),
+        "port": int(os.getenv("RABBITMQ_PORT", port or "5672")),
+        "vhost": os.getenv("RABBITMQ_VHOST", rabbit_config.get("vhost") or "/"),
+        "username": os.getenv("RABBITMQ_USERNAME", rabbit_config.get("username") or "guest"),
+        "password": os.getenv("RABBITMQ_PASSWORD", rabbit_config.get("password") or "guest"),
+    }

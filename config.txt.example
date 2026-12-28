@@ -2,10 +2,11 @@ mysql:
   datasource:
     username: root
     password: your_password
-    url: jdbc:mysql://localhost:3306/springcloud?serverTimezone=Asia/Shanghai&useUnicode=true&characterEncoding=utf-8&useSSL=false&allowPublicKeyRetrieval=true
+    url: jdbc:mysql://127.0.0.1:3306/springcloud
     driver-class-name: com.mysql.cj.jdbc.Driver
 rabbitmq:
   name-server: 127.0.0.1:5672
+  vhost: "/"
   username: guest
   password: guest
 redis:
@@ -19,5 +20,5 @@ redis:
         max-idle: 8
 
 backend_internal:
-  url: http://localhost:8085
+  url: http://127.0.0.1:8085
   token: your_internal_ai_token

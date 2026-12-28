@@ -22,6 +22,7 @@ from ai_runtime import (
     invoke_llm_with_retry,
     invoke_structured_output_with_guard,
     log_progress,
+    structured_output,
     llm_temperature_0,
     structured_llm_base,
 )
@@ -49,6 +50,12 @@ from .templates import load_prompt_template
 
 
 @router.post("/api/story/volume-outline", response_model=StoryVolumeOutlineGenerateResponse)
+def generate_volume_outline_endpoint(
+    request: StoryVolumeOutlineGenerateRequest,
+) -> StoryVolumeOutlineGenerateResponse:
+    return generate_volume_outline(request)
+
+
 def generate_volume_outline(
     request: StoryVolumeOutlineGenerateRequest,
     on_volume_generated: Callable[[VolumeOutlineItem], None] | None = None,
@@ -88,7 +95,7 @@ def generate_volume_outline(
 
     # ── 第一阶段：规划总分卷数 ──────────────────────────────────────────
     # 使用温度为 0 的模型，输出最确定性的分卷数量
-    count_llm = llm_temperature_0.with_structured_output(VolumeCountOutput)
+    count_llm = structured_output(llm_temperature_0, VolumeCountOutput)
     count_chain = load_prompt_template(
         "generate_volume_count",
         genre=request.genre,
@@ -117,7 +124,7 @@ def generate_volume_outline(
 
     # ── 第二阶段：逐卷生成详细大纲 ──────────────────────────────────────
     # 创建单卷生成 LLM，绑定 VolumeOutlineItem 模型
-    single_volume_llm = structured_llm_base.with_structured_output(VolumeOutlineItem)
+    single_volume_llm = structured_output(structured_llm_base, VolumeOutlineItem)
     single_volume_chain = load_prompt_template(
         "generate_volume_outline_single",
         genre=request.genre,
@@ -220,7 +227,7 @@ def revise_volume_outline(request: StoryVolumeOutlineReviseRequest) -> StoryVolu
     existing_volume_outline = format_volume_outline_context(request.volume_outlines)
 
     # 创建结构化输出 LLM
-    structured_llm = structured_llm_base.with_structured_output(VolumeOutlineOutput)
+    structured_llm = structured_output(structured_llm_base, VolumeOutlineOutput)
 
     # 构建链
     chain = load_prompt_template(

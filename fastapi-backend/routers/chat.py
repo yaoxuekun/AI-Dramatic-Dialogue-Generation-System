@@ -72,14 +72,14 @@ def send_message(
     user_id = current_user["id"]
     session_id = req.session_id
 
-    # 1. 校验会话归属（优先 Redis，回退 MySQL）
-    session = redis_repo.get_session(session_id)
-    if not session:
-        session = session_repo.find_by_id(conn, session_id, user_id)
-    if not session or session.get("user_id") != user_id:
+    # 会话归属和漫剧关联以 MySQL 为准，短期记忆继续读取 Redis。
+    stored_session = session_repo.find_by_id(conn, session_id, user_id)
+    if not stored_session:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="会话不存在或无权访问"
         )
+    session = redis_repo.get_session(session_id) or stored_session
+    session["story_id"] = stored_session["story_id"]
 
     # 2. 保存用户消息到 Redis
     user_msg = {
@@ -167,7 +167,9 @@ def send_message(
     # 5. 执行白名单分发
     java_method = ai_result.get("javaMethod", "story.none")
     java_method_args = ai_result.get("javaMethodArgs", {})
-    dispatch_result = dispatch_java_method(user_id, java_method, java_method_args)
+    dispatch_result = dispatch_java_method(
+        user_id, java_method, java_method_args, user_role=current_user["role"]
+    )
 
     # 6. 保存 AI 回复到 Redis
     assistant_message = ai_result.get("assistantMessage", "抱歉，我暂时无法回复。")
@@ -200,19 +202,11 @@ def send_message(
     session["last_active"] = datetime.now().isoformat()
     redis_repo.save_session(session_id, session)
 
-    # 7. 发布持久化消息
+    # Redis 追加消息时已各自投递持久化，这里只同步会话记忆。
     try:
-        publish_chat_persist("MESSAGE_INSERT", {
-            "sessionId": session_id,
-            "message": user_msg,
-        })
-        publish_chat_persist("MESSAGE_INSERT", {
-            "sessionId": session_id,
-            "message": ai_msg,
-        })
         publish_chat_persist("SESSION_UPSERT", session)
     except Exception as e:
-        logger.error(f"发布消息持久化失败: {e}")
+        logger.error(f"发布会话持久化失败: {e}")
 
     # 8. 返回最新 AI 消息
     return success_response(

@@ -13,7 +13,10 @@ import uuid
 from fastapi import HTTPException
 
 # 从 ai_runtime 导入共享的 LLM 实例和工具函数
-from ai_runtime import ConsoleStreamingCallback, invoke_structured_output_with_guard, log_progress, structured_llm_base
+from ai_runtime import (
+    ConsoleStreamingCallback, invoke_structured_output_with_guard, log_progress,
+    structured_output, structured_llm_base,
+)
 
 # 从 formatters 导入角色设定格式化函数
 from .formatters import build_characters_text
@@ -66,7 +69,7 @@ def generate_section_script(request: StorySectionScriptGenerateRequest) -> Story
 
     # 创建结构化输出 LLM：绑定 StorySectionScriptGenerateResponse 模型
     # 大模型会返回包含 shots 列表的结构化 JSON
-    structured_llm = structured_llm_base.with_structured_output(StorySectionScriptGenerateResponse)
+    structured_llm = structured_output(structured_llm_base, StorySectionScriptGenerateResponse)
 
     # 构建链
     chain = load_prompt_template(

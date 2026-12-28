@@ -8,6 +8,8 @@
 
 # uuid：用于生成图片文件名
 import uuid
+import os
+from base64 import b64decode
 
 # time：用于计算请求耗时
 import time
@@ -23,14 +25,17 @@ from urllib.request import urlopen
 
 # HTTPException：FastAPI HTTP 异常
 from fastapi import HTTPException
+from dotenv import dotenv_values
 
 # 从 ai_runtime 导入共享的 LLM 实例和工具函数
 from ai_runtime import (
+    api_config,
     ConsoleStreamingCallback,
     get_image_client,
     invoke_structured_output_with_guard,
     llm_temperature_0,
     log_progress,
+    structured_output,
 )
 
 # re：用于检测提示词中的中文字符
@@ -150,14 +155,21 @@ def format_existing_asset_context(asset_registry: dict[str, SectionAssetItem]) -
     )
 
 
+def _storage_root() -> Path:
+    backend_dir = Path(__file__).resolve().parents[2] / "fastapi-backend"
+    configured = os.getenv("storage_root_path") or dotenv_values(
+        backend_dir / ".env"
+    ).get("storage_root_path")
+    return (backend_dir / (configured or "storage")).resolve()
+
+
 def save_doubao_image_file(prompt: str) -> str:
     """调用图片生成接口并把返回图片保存到本地 storage 目录。
 
     处理流程：
     1. 获取 OpenAI 客户端
     2. 调用 GPT Image 2 模型生成图片
-    3. 下载返回的图片 URL
-    4. 保存到 backend/storage/generated-assets/{日期}/{uuid}.png
+    3. 读取图片数据并保存到后端共享存储的 generated-assets 目录
 
     Args:
         prompt: 图片生成提示词。
@@ -166,50 +178,45 @@ def save_doubao_image_file(prompt: str) -> str:
         str: 图片的相对路径，如 "generated-assets/2026-05-22/xxx.png"。
 
     Raises:
-        RuntimeError: 如果返回的响应中没有图片 URL。
+        RuntimeError: 如果响应中没有图片数据。
     """
     # 获取客户端（懒加载）
     client = get_image_client()
 
-    # 打印分隔线，便于日志阅读
-    print("------------------------------------------------------------------------------")
-
-    # 调用图片生成 API
+    image_config = api_config.get("image") or {}
     images_response = client.images.generate(
-        model="gpt-image-2",  # GPT Image 2 模型
+        model=image_config.get("model") or "gpt-image-2",
         prompt=prompt,
         size="1024x1024",
-        response_format="url",
     )
 
-    # 打印提示词和响应（调试用）
-    print(prompt)
-    print(images_response)
-
-    # 提取图片 URL
-    image_url = images_response.data[0].url
-    if not image_url:
-        raise RuntimeError("Doubao image response does not contain url")
+    if not images_response.data:
+        raise RuntimeError("图片服务没有返回图片")
+    image = images_response.data[0]
+    if image.b64_json:
+        content = b64decode(image.b64_json, validate=True)
+    elif image.url:
+        with urlopen(image.url, timeout=180) as response:
+            content = response.read()
+    else:
+        raise RuntimeError("图片服务没有返回图片数据或 URL")
 
     # 构建本地存储路径
     category = "generated-assets"                           # 存储分类
     current_date = date.today().isoformat()                 # 当前日期，如 "2026-05-22"
     filename = f"{uuid.uuid4()}.png"                        # UUID 文件名，避免冲突
-    storage_root = Path(__file__).resolve().parents[2] / "backend" / "storage"  # storage 根目录
-    target_directory = storage_root / category / current_date  # 目标目录
+    target_directory = _storage_root() / category / current_date
     target_directory.mkdir(parents=True, exist_ok=True)     # 创建目录（如果不存在）
     target_file = target_directory / filename               # 目标文件路径
 
-    # 下载图片并保存
-    with urlopen(image_url, timeout=180) as response:
-        target_file.write_bytes(response.read())
+    target_file.write_bytes(content)
 
     # 返回相对路径，供 Java 文件服务读取
     return f"{category}/{current_date}/{filename}"
 
 
 def resolve_storage_file(relative_path: str | None) -> Path | None:
-    """将 Java storage 中保存的相对路径解析为本地绝对路径。
+    """将后端共享存储中的相对路径解析为本地绝对路径。
 
     Args:
         relative_path: 相对路径，如 "generated-assets/2026-05-22/xxx.png"。
@@ -223,8 +230,9 @@ def resolve_storage_file(relative_path: str | None) -> Path | None:
     # 规范化路径分隔符
     normalized_path = relative_path.strip().replace("\\", "/").lstrip("/")
 
-    # 拼接为绝对路径
-    return Path(__file__).resolve().parents[2] / "backend" / "storage" / normalized_path
+    storage_root = _storage_root()
+    path = (storage_root / normalized_path).resolve()
+    return path if path.is_relative_to(storage_root) else None
 
 
 def has_local_image_file(relative_path: str | None) -> bool:
@@ -558,7 +566,7 @@ def resolve_section_assets(
         list[SectionAssetItem]: 本节的资产列表。
     """
     # 创建结构化输出 LLM，绑定 SectionAssetExtractionOutput 模型
-    extraction_llm = llm_temperature_0.with_structured_output(SectionAssetExtractionOutput)
+    extraction_llm = structured_output(llm_temperature_0, SectionAssetExtractionOutput)
     extraction_chain = load_prompt_template(
         "extract_section_assets",
         genre=request.genre,

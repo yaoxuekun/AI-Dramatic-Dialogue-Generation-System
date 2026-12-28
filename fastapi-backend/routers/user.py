@@ -27,7 +27,7 @@ def update_profile(
     conn: Connection = Depends(get_db),
 ):
     # 1.校验用户名是否被其他用户占用
-    if user_repository.check_username_exists_excluding_user(
+    if req.username is not None and user_repository.check_username_exists_excluding_user(
         conn, req.username, current_user["id"]
     ):
         raise HTTPException(

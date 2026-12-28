@@ -251,7 +251,7 @@ def _internal_api_base() -> str:
         return base.rstrip("/")
 
     # 尝试读取仓库根目录的 config.txt（与 rabbitmq_worker 的读取方式一致）
-    config_path = Path(__file__).resolve().parents[1] / "config.txt"
+    config_path = Path(__file__).resolve().parents[2] / "config.txt"
     if config_path.exists():
         try:
             raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
@@ -273,7 +273,7 @@ def _internal_api_token() -> str:
     if token:
         return token
 
-    config_path = Path(__file__).resolve().parents[1] / "config.txt"
+    config_path = Path(__file__).resolve().parents[2] / "config.txt"
     if config_path.exists():
         try:
             raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}

@@ -101,12 +101,12 @@ class TestBuildDoubaoPrompt:
     def test_character_type(self):
         result = build_doubao_prompt("星际迷航", "国漫", "CHARACTER", "林澈", "短发少年")
         assert "林澈" in result
-        assert "三视图" in result
+        assert "three-view character sheet" in result
 
     def test_scene_type(self):
         result = build_doubao_prompt("星际迷航", "国漫", "SCENE", "天文台", "废弃天文台")
         assert "天文台" in result
-        assert "环境概念图" in result
+        assert "environment concept art" in result
 
     def test_none_style_uses_default(self):
         result = build_doubao_prompt("星际迷航", None, "CHARACTER", "林澈", "短发少年")
@@ -126,7 +126,7 @@ class TestBuildCharacterThreeViewPrompt:
         assert "国漫" in result
         assert "林澈" in result
         assert "短发少年" in result
-        assert "三视图" in result
+        assert "front, side, back" in result
 
     def test_contains_style_requirement(self):
         result = build_character_three_view_prompt("书", "风格", "角色", "描述")
@@ -142,8 +142,8 @@ class TestBuildSceneConceptPrompt:
         assert "国漫" in result
         assert "天文台" in result
         assert "废弃天文台" in result
-        assert "环境概念图" in result
+        assert "environment concept art" in result
 
     def test_not_character_prompt(self):
         result = build_scene_concept_prompt("书", "风格", "场景", "描述")
-        assert "不要画成人物三视图" in result
+        assert "Do NOT draw character sheets" in result

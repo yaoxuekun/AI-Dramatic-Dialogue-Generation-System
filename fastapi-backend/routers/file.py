@@ -1,6 +1,6 @@
 # router/file.py
 import os
-from fastapi import APIRouter, HTTPException, status, UploadFile, File, Depends
+from fastapi import APIRouter, HTTPException, status, UploadFile, File, Form, Query, Depends
 from fastapi.responses import FileResponse
 from pymysql.connections import Connection
 from typing import Optional
@@ -14,7 +14,6 @@ from utils.file_storage import (
     save_file,
     delete_file,
     validate_path_safety,
-    get_category_from_path,
     get_file_extension,
 )
 import logging
@@ -26,7 +25,8 @@ router = APIRouter(prefix="/files")
 @router.post("/upload")
 def upload_file(
     file: UploadFile = File(..., description="上传文件"),
-    category: str = "resources",
+    category: str | None = Form(default=None),
+    category_query: str | None = Query(default=None, alias="category", include_in_schema=False),
     current_user: dict = Depends(get_current_user),
     conn: Connection = Depends(get_db),
 ):
@@ -34,6 +34,9 @@ def upload_file(
     上传文件（需认证）
     category 可选值：avatars, resources, covers, generated-assets, character-audio
     """
+    if category is None:
+        category = category_query if category_query is not None else "resources"
+
     # 校验 category 合法性
     allowed_categories = {
         "avatars",
@@ -60,18 +63,13 @@ def upload_file(
         )
 
     return success_response(
-        data=FileUploadResponse(
-            original_filename=result["originalFilename"],
-            relative_path=result["relative_path"],
-            file_url=result["fileUrl"],
-            file_size=result["size"],
-            content_type=result["contentType"],
-        ).model_dump(),
+        data=FileUploadResponse.model_validate(result).model_dump(by_alias=True),
         message="文件上传成功",
     )
 
 
-@router.get("/files/{file_path:path}")
+@router.get("/{file_path:path}")
+@router.get("/files/{file_path:path}", include_in_schema=False)
 def get_file(file_path: str):
     """
     访问文件（公开，无需认证）
@@ -123,7 +121,8 @@ def get_file(file_path: str):
     )
 
 
-@router.delete("/files/{file_path:path}")
+@router.delete("/{file_path:path}")
+@router.delete("/files/{file_path:path}", include_in_schema=False)
 def delete_file_endpoint(
     file_path: str,
     current_user: dict = Depends(get_current_user),

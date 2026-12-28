@@ -22,12 +22,18 @@ class TestFileUpload:
             "file": ("test.png", io.BytesIO(_MINIMAL_PNG), "image/png"),
         }
         response = api_client.post("/api/files/upload", headers=auth_headers, files=files, data={
-            "category": "resources",
+            "category": "avatars",
         })
         assert response.status_code == 200
         data = response.json()
         assert data["code"] == 200
-        assert "filePath" in data["data"]
+        uploaded = data["data"]
+        assert uploaded["filePath"].startswith("avatars/")
+        downloaded = api_client.get(uploaded["fileUrl"])
+        assert downloaded.status_code == 200
+        assert downloaded.content == _MINIMAL_PNG
+        assert api_client.delete(uploaded["fileUrl"], headers=auth_headers).status_code == 200
+        assert api_client.get(uploaded["fileUrl"]).status_code == 404
 
     def test_upload_file_no_token(self, api_client):
         """无 token 上传应返回 401。"""

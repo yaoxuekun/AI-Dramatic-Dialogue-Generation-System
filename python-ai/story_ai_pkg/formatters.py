@@ -147,8 +147,12 @@ def extract_tagged_text(raw_text: str, tag: str) -> str:
     Returns:
         str: 标签内的内容。如果标签不存在，返回空字符串。
     """
-    # 构建正则表达式：匹配 <tag>...</tag>，支持跨行
-    pattern = rf"<{tag}>(.*?)</{tag}>"
+    # 兼容以起始标签作分隔符的输出，正文仍需有结束标签或后续字段。
+    escaped_tag = re.escape(tag)
+    end = rf"</{escaped_tag}>|(?=<(?:title|summary|content|endingHook)>)"
+    if tag.lower() == "endinghook":
+        end += r"|\Z"
+    pattern = rf"<{escaped_tag}>(.*?)(?:{end})"
 
     # 使用 DOTALL 模式让 . 匹配换行符，IGNORECASE 忽略大小写
     match = re.search(pattern, raw_text, flags=re.DOTALL | re.IGNORECASE)
@@ -185,7 +189,7 @@ def parse_volume_section_text(raw_text: str, section_number: int) -> VolumeSecti
 
     # content 是必填字段，缺失则报错
     if not content:
-        raise HTTPException(status_code=502, detail="Tongyi model returned malformed volume section text")
+        raise HTTPException(status_code=502, detail="The text model returned malformed volume section text")
 
     # 组装为结构化对象
     return VolumeSectionItem(

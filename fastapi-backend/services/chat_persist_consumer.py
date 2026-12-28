@@ -139,7 +139,6 @@ def _upsert_session(data: Dict[str, Any]) -> None:
                context_data = VALUES(context_data),
                current_stage = VALUES(current_stage),
                progress_percentage = VALUES(progress_percentage),
-               status = VALUES(status),
                last_active = VALUES(last_active)""",
             (
                 session_id,

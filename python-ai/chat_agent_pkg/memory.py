@@ -7,7 +7,7 @@
 import json
 
 # 从 ai_runtime 导入 LLM 实例和重试调用函数
-from ai_runtime import Router, invoke_structured_output_with_guard
+from ai_runtime import Router, invoke_structured_output_with_guard, structured_output
 
 # 从 prompt_repository 导入提示词模板加载函数
 from story_ai_pkg.prompt_repository import get_prompt_template
@@ -53,7 +53,7 @@ def update_memory(
             prompt_ChatMemorySummary,        # 兜底提示词
             genre=request.genre,             # 按题材匹配特定提示词
             story_style=request.story_style, # 按风格匹配特定提示词
-        ) | Router.with_structured_output(MemoryUpdateOutput)
+        ) | structured_output(Router, MemoryUpdateOutput)
 
         # 调用大模型进行记忆压缩
         return invoke_structured_output_with_guard(

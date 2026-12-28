@@ -42,7 +42,7 @@ class CharacterCrateRequest(BaseModel):
     )
     description: Optional[str] = Field(None, description="角色描述")
     personality: Optional[str] = Field(None, description="性格特征")
-    appearance: Optional[str] = Field(None, description="外貌描述")
+    appearance: dict | str | None = Field(None, description="外貌设定或描述")
 
 
 class StoryDetailUpdateRequest(BaseModel):

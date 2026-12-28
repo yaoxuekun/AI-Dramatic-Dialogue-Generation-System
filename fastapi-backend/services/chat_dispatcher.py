@@ -7,14 +7,17 @@ import json
 import logging
 from typing import Any, Dict
 
+from fastapi import HTTPException
 from pymysql.connections import Connection
 import database
 from repositories import story_repository, outline_option_repository, prompt_repository, deleted_story_repository
+from routers import story as story_routes
+from schemas.story import OutlineReviseRequest
 
 logger = logging.getLogger(__name__)
 
 
-def dispatch_java_method(user_id: int, method: str, args: Dict[str, Any]) -> str:
+def dispatch_java_method(user_id: int, method: str, args: Dict[str, Any], *, user_role: str) -> str:
     """
     白名单分发：根据 method 执行对应操作
 
@@ -29,11 +32,17 @@ def dispatch_java_method(user_id: int, method: str, args: Dict[str, Any]) -> str
     if not method or method == "story.none":
         return ""
 
+    if method.startswith(("outlineConfig.", "prompt.")) and method != "outlineConfig.list":
+        if user_role not in ("ADMIN", "ROOT"):
+            return "此操作需要管理员权限"
+
     logger.info(f"[dispatch] method={method}, args={args}")
 
     with database.get_db_cursor() as conn:
         try:
             return _dispatch(conn, user_id, method, args)
+        except HTTPException as exc:
+            return str(exc.detail)
         except Exception as e:
             logger.error(f"[dispatch] 执行失败: {method}, error={e}")
             return f"操作执行失败: {str(e)}"
@@ -140,26 +149,13 @@ def _story_update_detail(conn: Connection, user_id: int, args: Dict) -> str:
 
 
 def _story_revise_outline(conn: Connection, user_id: int, args: Dict) -> str:
-    """对话中修改大纲 - 需要调用 Python AI"""
     story_id = args.get("storyId")
     suggestion = args.get("suggestion")
     if not story_id or not suggestion:
         return "请指定漫剧ID和修改意见"
-    story = story_repository.find_by_id_and_user_id(conn, story_id, user_id)
-    if not story:
-        return "漫剧不存在或无权修改"
-    # 发布 RabbitMQ 任务
-    from services.task_publisher import publish_story_task
-    from constants import TaskType
-    publish_story_task({
-        "taskType": TaskType.STORY_OUTLINE_REVISE,
-        "storyId": story_id,
-        "userId": user_id,
-        "suggestion": suggestion,
-        "currentOutline": story.get("full_content", ""),
-        "currentSynopsis": story.get("synopsis", ""),
-    })
-    story_repository.update_story_status(conn, story_id, "revising")
+    story_routes.revise_story_outline(
+        story_id, OutlineReviseRequest(suggestion=suggestion), {"id": user_id}, conn
+    )
     return "大纲修改任务已提交，请稍后查看结果"
 
 
@@ -167,32 +163,7 @@ def _story_generate_volume(conn: Connection, user_id: int, args: Dict) -> str:
     story_id = args.get("storyId")
     if not story_id:
         return "请指定漫剧ID"
-    story = story_repository.find_by_id_and_user_id(conn, story_id, user_id)
-    if not story:
-        return "漫剧不存在或无权操作"
-    from services.task_publisher import publish_story_task
-    from constants import TaskType
-    characters = story_repository.find_characters_by_story_id(conn, story_id)
-    publish_story_task({
-        "taskType": TaskType.VOLUME_OUTLINE_GENERATE,
-        "storyId": story_id,
-        "userId": user_id,
-        "title": story.get("title", ""),
-        "genre": story.get("genre", ""),
-        "storyStyle": story.get("style", ""),
-        "synopsis": story.get("synopsis", ""),
-        "outline": story.get("full_content", ""),
-        "mainCharacters": [
-            {
-                "name": c["name"],
-                "role": c.get("role", ""),
-                "description": c.get("description", ""),
-                "personality": c.get("personality", ""),
-            }
-            for c in characters
-        ],
-    })
-    story_repository.update_story_status(conn, story_id, "generating")
+    story_routes.generate_volume_outline(story_id, {"id": user_id}, conn)
     return "分卷大纲生成任务已提交"
 
 
@@ -201,20 +172,9 @@ def _story_revise_volume(conn: Connection, user_id: int, args: Dict) -> str:
     suggestion = args.get("suggestion")
     if not story_id or not suggestion:
         return "请指定漫剧ID和修改意见"
-    story = story_repository.find_by_id_and_user_id(conn, story_id, user_id)
-    if not story:
-        return "漫剧不存在或无权修改"
-    from services.task_publisher import publish_story_task
-    from constants import TaskType
-    existing_volumes = story_repository.find_volume_outlines_by_story_id(conn, story_id)
-    publish_story_task({
-        "taskType": TaskType.VOLUME_OUTLINE_REVISE,
-        "storyId": story_id,
-        "userId": user_id,
-        "suggestion": suggestion,
-        "currentVolumes": existing_volumes,
-    })
-    story_repository.update_story_status(conn, story_id, "generating")
+    story_routes.revise_volume_outline(
+        story_id, OutlineReviseRequest(suggestion=suggestion), {"id": user_id}, conn
+    )
     return "分卷大纲修改任务已提交"
 
 
@@ -223,37 +183,7 @@ def _story_generate_sections(conn: Connection, user_id: int, args: Dict) -> str:
     volume_id = args.get("volumeId")
     if not story_id or not volume_id:
         return "请指定漫剧ID和分卷ID"
-    story = story_repository.find_by_id_and_user_id(conn, story_id, user_id)
-    if not story:
-        return "漫剧不存在或无权操作"
-    volume = story_repository.find_volume_by_id_and_story_id(conn, volume_id, story_id)
-    if not volume:
-        return "分卷不存在"
-    from services.task_publisher import publish_story_task
-    from constants import TaskType
-    characters = story_repository.find_characters_by_story_id(conn, story_id)
-    publish_story_task({
-        "taskType": TaskType.VOLUME_SECTION_GENERATE,
-        "storyId": story_id,
-        "userId": user_id,
-        "volumeId": volume_id,
-        "title": story.get("title", ""),
-        "genre": story.get("genre", ""),
-        "storyStyle": story.get("style", ""),
-        "synopsis": story.get("synopsis", ""),
-        "outline": story.get("full_content", ""),
-        "mainCharacters": [
-            {
-                "name": c["name"],
-                "role": c.get("role", ""),
-                "description": c.get("description", ""),
-                "personality": c.get("personality", ""),
-            }
-            for c in characters
-        ],
-        "volumeOutline": volume,
-    })
-    story_repository.update_story_status(conn, story_id, "generating")
+    story_routes.generate_volume_sections(story_id, volume_id, {"id": user_id}, conn)
     return "小节故事生成任务已提交"
 
 
@@ -262,26 +192,7 @@ def _story_generate_assets(conn: Connection, user_id: int, args: Dict) -> str:
     section_id = args.get("sectionId")
     if not story_id or not section_id:
         return "请指定漫剧ID和小节ID"
-    story = story_repository.find_by_id_and_user_id(conn, story_id, user_id)
-    if not story:
-        return "漫剧不存在或无权操作"
-    from services.task_publisher import publish_story_task
-    from constants import TaskType
-    section = story_repository.find_section_by_id_and_story_id(conn, section_id, story_id)
-    if not section:
-        return "小节不存在"
-    existing_assets = story_repository.find_existing_assets_for_story(conn, story_id)
-    publish_story_task({
-        "taskType": TaskType.SECTION_ASSET_GENERATE,
-        "storyId": story_id,
-        "userId": user_id,
-        "sectionId": section_id,
-        "volumeId": section.get("volume_id"),
-        "sectionNumber": section.get("section_number"),
-        "section": section,
-        "existingAssets": existing_assets,
-    })
-    story_repository.update_story_status(conn, story_id, "generating")
+    story_routes.generate_section_assets(story_id, section_id, {"id": user_id}, conn)
     return "人物/场景图片生成任务已提交"
 
 
@@ -290,39 +201,7 @@ def _story_generate_script(conn: Connection, user_id: int, args: Dict) -> str:
     section_id = args.get("sectionId")
     if not story_id or not section_id:
         return "请指定漫剧ID和小节ID"
-    story = story_repository.find_by_id_and_user_id(conn, story_id, user_id)
-    if not story:
-        return "漫剧不存在或无权操作"
-    section = story_repository.find_section_by_id_and_story_id(conn, section_id, story_id)
-    if not section:
-        return "小节不存在"
-    from services.task_publisher import publish_story_task
-    from constants import TaskType
-    characters = story_repository.find_characters_by_story_id(conn, story_id)
-    publish_story_task({
-        "taskType": TaskType.SECTION_SCRIPT_GENERATE,
-        "storyId": story_id,
-        "userId": user_id,
-        "sectionId": section_id,
-        "volumeId": section.get("volume_id"),
-        "sectionNumber": section.get("section_number"),
-        "section": section,
-        "title": story.get("title", ""),
-        "genre": story.get("genre", ""),
-        "storyStyle": story.get("style", ""),
-        "synopsis": story.get("synopsis", ""),
-        "outline": story.get("full_content", ""),
-        "mainCharacters": [
-            {
-                "name": c["name"],
-                "role": c.get("role", ""),
-                "description": c.get("description", ""),
-                "personality": c.get("personality", ""),
-            }
-            for c in characters
-        ],
-    })
-    story_repository.update_story_status(conn, story_id, "generating")
+    story_routes.generate_section_script(story_id, section_id, {"id": user_id}, conn)
     return "分镜脚本生成任务已提交"
 
 

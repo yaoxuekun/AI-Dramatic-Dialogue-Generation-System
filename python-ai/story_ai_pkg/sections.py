@@ -23,6 +23,7 @@ from ai_runtime import (
     invoke_structured_output_with_guard,
     llm_temperature_0,
     log_progress,
+    structured_output,
     streaming_text_llm_base,
 )
 
@@ -105,7 +106,7 @@ def generate_volume_sections(
     characters_text = build_characters_text(request.main_characters)
 
     # ── 第一阶段：规划小节数量 ──────────────────────────────────────────
-    count_llm = llm_temperature_0.with_structured_output(VolumeSectionCountOutput)
+    count_llm = structured_output(llm_temperature_0, VolumeSectionCountOutput)
     count_chain = load_prompt_template(
         "generate_volume_section_count",
         genre=request.genre,

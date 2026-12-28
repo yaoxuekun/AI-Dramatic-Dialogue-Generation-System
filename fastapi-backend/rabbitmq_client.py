@@ -1,14 +1,10 @@
 import pika
 from pika import BlockingConnection, ConnectionParameters, PlainCredentials
-from pika.exceptions import AMQPConnectionError
 import logging
 from typing import Optional
 from config import settings
 
 logger = logging.getLogger(__name__)
-
-# 全局 RabbitMQ 连接实例
-_connection: Optional[BlockingConnection] = None
 
 
 def _get_connection_params() -> ConnectionParameters:
@@ -22,7 +18,8 @@ def _get_connection_params() -> ConnectionParameters:
         virtual_host=settings.RABBITMQ_VHOST,
         credentials=credentials,
         heartbeat=60,  # 心跳间隔，防止防火墙断开长连接
-        blocked_connection_timeout=300,  # 连接阻塞超时（秒）
+        blocked_connection_timeout=10,
+        stack_timeout=10,
     )
 
 
@@ -31,19 +28,8 @@ def init_rabbitmq() -> None:
     初始化RabbitMQ连接，并声明交换机和队列。
     此函数在应用启动时调用。
     """
-    global _connection
-
-    if _connection is not None and _connection.is_open:
-        logger.info("RabbitMQ 连接已存在，跳过初始化")
-        return
-
-    try:
-        # 1.建立连接
-        _connection = BlockingConnection(_get_connection_params())
-        logger.info("RabbitMQ 连接建立成功")
-
-        # 2.创建信道
-        channel = _connection.channel()
+    with BlockingConnection(_get_connection_params()) as connection:
+        channel = connection.channel()
 
         # 3.声明交换机（持久化，确保 RabbitMQ 重启后交换机不丢失）
         channel.exchange_declare(
@@ -85,39 +71,6 @@ def init_rabbitmq() -> None:
             )
             logger.info(f"队列{queue_name}已声明，并绑定路由键{routing_key}成功")
 
-        # 5.关闭信道（连接保持打开）
-        channel.close()
-        logger.info("RabbitMQ 初始化和队列声明全部完成")
-    except AMQPConnectionError as e:
-        logger.error(f"RabbitMQ 连接失败:{e}")
-        raise
-    except Exception as e:
-        logger.error(f"RabbitMQ 初始化异常:{e}")
-        raise
-
-
-def get_connection() -> BlockingConnection:
-    """获取全局RabbitMQ连接（供发布者和消费者使用）"""
-    if _connection is None or not _connection.is_open:
-        logger.warning("RabbitMQ 连接不可用，正在重新初始化...")
-        init_rabbitmq()
-    return _connection
-
-
-def test_rabbitmq_connection() -> bool:
-    """
-    测试 RabbitMQ 是否连通
-    尝试打开一个信道并关闭，能成功说明连接正常。
-    """
-    try:
-        conn = get_connection()
-        channel = conn.channel()
-        channel.close()
-        return True
-    except Exception as e:
-        logger.error(f"RabbitMQ 连通性测试失败：{e}")
-        return False
-
 
 def publish_message(
     routing_key: str,
@@ -133,25 +86,17 @@ def publish_message(
     properties:消息属性（如持久化、优先级等）
     """
 
-    conn = get_connection()
-    channel = conn.channel()
-
-    try:
-        if properties is None:
-            # 默认消息持久化（delivery_mode=2）,避免 RabbitMQ 重启丢消息
-            properties = pika.BasicProperties(delivery_mode=2)
-
+    if properties is None:
+        properties = pika.BasicProperties(delivery_mode=2)
+    # Pika BlockingConnection 只在创建它的线程中使用。
+    with BlockingConnection(_get_connection_params()) as connection:
+        channel = connection.channel()
+        channel.confirm_delivery()
         channel.basic_publish(
             exchange=settings.RABBITMQ_EXCHANGE,
             routing_key=routing_key,
             body=message_body.encode("utf-8"),
             properties=properties,
+            mandatory=True,
         )
-        logger.debug(
-            f"消息发布成功:routing_key={routing_key},body={message_body[:50]}..."
-        )
-    except Exception as e:
-        logger.error(f"消息发布失败:{e}")
-        raise
-    finally:
-        channel.close()
+    logger.debug("消息发布成功，routing_key=%s", routing_key)

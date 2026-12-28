@@ -2,6 +2,7 @@
 
 将 python-ai 目录加入 sys.path，并提供 API 集成测试所需的 fixtures。
 """
+import os
 import sys
 import uuid
 from pathlib import Path
@@ -16,11 +17,11 @@ if _python_ai_dir not in sys.path:
 
 # ── API 集成测试配置 ──────────────────────────────────────────────────
 
-BASE_URL = "http://localhost:8085"
+BASE_URL = os.getenv("AISAY_TEST_BASE_URL", "http://127.0.0.1:8085")
 
 
 def _check_server_available() -> bool:
-    """检查 Java 后端是否可用。
+    """检查 FastAPI 后端是否可用。
 
     只要能连通并收到 HTTP 响应（任何状态码），就认为后端已启动。
     连接失败（ConnectionRefused、超时等）才认为后端不可用。
@@ -36,7 +37,7 @@ def _check_server_available() -> bool:
 
 @pytest.fixture(scope="session")
 def base_url():
-    """Java 后端基础 URL。"""
+    """FastAPI 后端基础 URL。"""
     return BASE_URL
 
 
@@ -44,7 +45,7 @@ def base_url():
 def server_available():
     """检查后端是否可用，不可用时跳过所有 API 测试。"""
     if not _check_server_available():
-        pytest.skip("Java 后端未启动，跳过 API 集成测试")
+        pytest.skip("FastAPI 后端未启动，跳过 API 集成测试")
     return True
 
 

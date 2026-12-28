@@ -1,12 +1,18 @@
 # Python AI 引擎 API 配置
 # 复制此文件为 api.yml 并填入你的 API Key
 
-mimo:
-  api_key: "your_mimo_api_key"
+llm:
+  api_key: "your_llm_api_key"
+  base_url: "https://open.bigmodel.cn/api/paas/v4"
+  model: "glm-5.3-flash"
+  # 按文本服务的文档设置可选参数。更换服务时可删除 extra_body。
+  extra_body:
+    reasoning_effort: low
 
 image:
-  api_key: "your_gpt_image_api_key"
-  base_url: "https://api.ppkey.cc/v1"
+  api_key: "your_image_api_key"
+  base_url: "https://your-image-gateway.example/v1"
+  model: "gpt-image-2.6"
 
 doubao:
   ARK_API_KEY: "your_doubao_api_key"

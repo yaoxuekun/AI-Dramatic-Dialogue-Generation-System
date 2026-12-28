@@ -11,7 +11,7 @@
 - **智能对话交互**：多阶段 AI Agent 流水线（指代消解→意图路由→记忆管理→子Agent执行），自动理解用户意图并路由到对应操作
 - **渐进式生成**：多轮对话逐步细化角色、剧情、风格设定
 - **完整漫剧内容**：自动生成剧情大纲、分卷大纲、小节故事、分镜脚本
-- **AI 资产生成**：自动识别人物/场景，调用 GPT Image 2 生成三视图设定图和环境概念图
+- **AI 资产生成**：识别人物和场景，使用可配置的生图模型生成设定图，跨小节复用已有资产
 - **异步任务架构**：RabbitMQ 消息队列驱动非对话 AI 任务，支持逐卷/逐节增量回传
 - **智能记忆管理**：Redis 短期记忆 + 长期记忆压缩 + 关键事实提取，支持跨会话上下文理解
 - **提示词动态管理**：数据库配置提示词，按题材/风格精确匹配特定提示词
@@ -26,8 +26,8 @@
 | -------- | -------------------------------------------------------------- |
 | **前端**   | Vue 3 + TypeScript + Pinia + Vue Router + Axios + Element Plus |
 | **后端**   | Python + FastAPI + PyMySQL + Redis + RabbitMQ                  |
-| **AI引擎** | Python + LangChain + FastAPI + Pydantic + mimo-v2.5            |
-| **图片生成** | GPT Image 2                                                    |
+| **AI引擎** | Python + LangChain + FastAPI + Pydantic + 可配置文本模型 |
+| **图片生成** | OpenAI 兼容 Images API（如 GPT Image 2.6） |
 | **数据库**  | MySQL 8.0 + Redis 7                                            |
 | **消息队列** | RabbitMQ 3.12+                                                 |
 
@@ -58,12 +58,16 @@
 ### 前置要求
 
 - **Node.js 18+** (`node -v`)
-- **Python 3.11+** (`python --version`)
+- **Python 3.11 或 3.12** (`python --version`)
 - **MySQL 8.0**
 - **Redis 7**
 - **RabbitMQ 3.12+**
 
+Windows 可使用 Docker Desktop 的 Linux 容器运行三个基础设施服务。应用进程在宿主机上运行。已经安装 MySQL、Redis 和 RabbitMQ 时，可以直接使用现有服务。
+
 ### 环境配置
+
+下列配置命令从项目根目录执行。使用下载的 ZIP 时，解压后进入项目目录即可。
 
 1. **克隆项目**
 
@@ -72,59 +76,154 @@ git clone https://github.com/yaoxuekun/AI-Dramatic-Dialogue-Generation-System.gi
 cd AI-Dramatic-Dialogue-Generation-System
 ```
 
-1. **数据库初始化**
+2. **启动基础设施**
 
-```bash
-mysql -u root -p < fastapi-backend/db/init.sql
+以下命令用于首次创建容器。执行前把三个 `REPLACE_...` 替换为各自的密码。端口映射仅绑定到本机，命名卷用于保存数据。
+
+```shell
+docker run -d --name aisay-mysql --restart unless-stopped -p 127.0.0.1:3306:3306 -v aisay-mysql-data:/var/lib/mysql -e MYSQL_ROOT_PASSWORD=REPLACE_MYSQL_ROOT_PASSWORD -e MYSQL_DATABASE=springcloud -e MYSQL_USER=aisay -e MYSQL_PASSWORD=REPLACE_MYSQL_APP_PASSWORD mysql:8.0
+docker run -d --name aisay-redis --restart unless-stopped -p 127.0.0.1:6379:6379 -v aisay-redis-data:/data redis:7 redis-server --appendonly yes
+docker run -d --name aisay-rabbitmq --hostname aisay-rabbitmq --restart unless-stopped -p 127.0.0.1:5672:5672 -p 127.0.0.1:15672:15672 -v aisay-rabbitmq-data:/var/lib/rabbitmq -e RABBITMQ_DEFAULT_USER=aisay -e RABBITMQ_DEFAULT_PASS=REPLACE_RABBITMQ_PASSWORD rabbitmq:4-management
 ```
 
-1. **配置后端环境变量**
+容器已创建时，通过 `docker start aisay-mysql aisay-redis aisay-rabbitmq` 启动。首次创建的密码保存在数据卷对应的服务中。
 
-```bash
-cd fastapi-backend
-cp .env.example .env
-# 编辑 .env，填入你的数据库、Redis、RabbitMQ 连接信息
+3. **初始化数据库**
+
+等待 MySQL 可连接后，从项目根目录执行。使用上面的容器时，可直接使用容器内的 MySQL 客户端：
+
+```shell
+docker cp fastapi-backend/db/init.sql aisay-mysql:/tmp/aisay-init.sql
+docker exec -it aisay-mysql mysql --default-character-set=utf8mb4 -u root -p -e "source /tmp/aisay-init.sql"
 ```
 
-1. **配置 Python AI 引擎**
+使用已有 MySQL 服务时，从项目根目录执行下列命令。应用账号需要对 `springcloud.*` 具有 `SELECT`、`INSERT`、`UPDATE` 和 `DELETE` 权限。
+
+```shell
+mysql -h 127.0.0.1 --default-character-set=utf8mb4 -u root -p -e "source fastapi-backend/db/init.sql"
+```
+
+脚本会创建数据表及默认题材、风格和权限配置。已有配置值会保留。旧版本数据库的升级应按原版本补齐对应迁移，初始化脚本主要用于新库和重复初始化。
+
+4. **复制配置模板**
+
+```powershell
+Copy-Item fastapi-backend/.env.example fastapi-backend/.env
+Copy-Item config.txt.example config.txt
+Copy-Item python-ai/api.yml.example python-ai/api.yml
+```
 
 ```bash
-cd python-ai
-cp api.yml.example api.yml
-# 编辑 api.yml，填入 mimo 和图片生成 API Key
+cp fastapi-backend/.env.example fastapi-backend/.env
+cp config.txt.example config.txt
+cp python-ai/api.yml.example python-ai/api.yml
 ```
+
+已有配置时，补齐文件中的对应项。
+
+- `fastapi-backend/.env` 填写 MySQL、Redis、RabbitMQ 连接信息并设置随机的 `jwt_secret`。使用上面的容器时，MySQL 用户与 RabbitMQ 用户均填 `aisay`，密码分别填写容器创建时设置的应用密码和 RabbitMQ 密码。
+- 根目录的 `config.txt` 供 AI 引擎读取数据库提示词、消费 RabbitMQ 任务和调用后端内部接口。MySQL 和 RabbitMQ 的连接信息（包括 RabbitMQ 的虚拟主机）应与 `.env` 一致。
+- `.env` 的 `internal_ai_token` 和 `config.txt` 的 `backend_internal.token` 应使用同一个随机值，与 `jwt_secret` 分开生成。可运行两次 `python -c "import secrets; print(secrets.token_hex(32))"`。
+- `python-ai/api.yml` 的 `llm` 和 `image` 分别填写文本与生图服务的 `api_key`、`base_url` 和 `model`。示例使用 `glm-5.3-flash` 与生图网关的 `gpt-image-2.6`。对话和剧本文本生成共用 `llm`。使用各自服务支持的 OpenAI 兼容地址和模型 ID，更换服务时按需调整 `extra_body`。已有的 `mimo` 配置也可继续使用。修改模型配置后重启 AI 引擎。
+- 后端和 AI 引擎共用 `fastapi-backend/.env` 中的 `storage_root_path`。自定义路径时，两个进程都需要能读写该目录。
+- 如果旧版曾将图片保存在 `backend/storage/generated-assets`，可将该目录复制到当前共用存储目录，保留文件的相对路径。
 
 ### 启动服务
 
-**窗口1：启动 FastAPI 后端**
+分别从项目根目录打开三个终端。下面使用各服务的虚拟环境，避免两个 Python 服务的依赖互相影响。
 
-```bash
+**窗口 1 — FastAPI 后端（PowerShell）**
+
+```powershell
 cd fastapi-backend
-pip install -r requirements.txt
-python main.py
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 8085
 ```
 
-**窗口2：启动 Python AI 引擎**
+**窗口 2 — Python AI 引擎（PowerShell）**
 
-```bash
+```powershell
 cd python-ai
-pip install -r requirements.txt
-python main.py
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 5000
 ```
 
-**窗口3：启动 Vue 前端**
+在 Linux 或 macOS 上，创建虚拟环境后，将上述 `.\.venv\Scripts\python.exe` 替换为 `./.venv/bin/python`。
 
-```bash
+**窗口 3 — Vue 前端**
+
+```shell
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
 ### 访问应用
 
-- **前端界面**: <http://localhost:8080>
-- **后端API文档**: <http://localhost:8085/docs>
-- **RabbitMQ管理界面**: <http://localhost:15672> (guest/guest)
+- 前端界面 <http://127.0.0.1:8080>
+- 后端健康检查 <http://127.0.0.1:8085/health>
+- 后端 API 文档 <http://127.0.0.1:8085/docs>
+- AI 引擎 API 文档 <http://127.0.0.1:5000/docs>
+- RabbitMQ 管理界面 <http://127.0.0.1:15672>，需启用管理插件
+
+新注册账号的角色为 `USER`。如果需要管理页面，可使用 MySQL 管理账号将自己已注册的账号设为 `ROOT`，再重新登录。
+
+```sql
+UPDATE springcloud.users SET role = 'ROOT' WHERE username = '你的用户名';
+```
+
+### 验证部署
+
+1. 打开前端、确认后端 `/health` 返回 `status: ok`，并检查 AI 引擎日志中是否出现 RabbitMQ worker 的消费日志。
+2. 注册并登录，创建一个对话，发一条短消息。刷新页面后检查对话历史。
+3. 在该会话中生成大纲，依次尝试分卷、小节、图片和分镜。生成是异步任务，可在漫剧详情中查看结果。实际模型调用会消耗服务商额度。
+4. 打开生成图片，按需上传角色音频并导出 Word。
+
+### 服务器部署
+
+按上述步骤配置 MySQL、Redis 和 RabbitMQ。用进程管理器保持两个 Uvicorn 进程运行，并给它们各自设置工作目录。对外访问走同一个 HTTPS 域名，后端和 AI 引擎可继续监听本机地址。
+
+```shell
+cd frontend
+npm ci
+npm run build
+```
+
+将生成的 `frontend/dist` 部署到静态站点目录。在 Nginx 的 HTTPS `server` 块中加入以下配置，将路径替换为实际部署位置。保留 `/api/` 路径前缀，前端页面和 API 可共用域名。
+
+```nginx
+root /srv/aisay/frontend/dist;
+client_max_body_size 12m;
+
+location / {
+    try_files $uri $uri/ /index.html;
+}
+
+location /api/ {
+    proxy_pass http://127.0.0.1:8085;
+    proxy_set_header Host $host;
+    proxy_read_timeout 130s;
+}
+```
+
+部署更新时备份 MySQL 和共享存储目录，保留两个服务的配置及命名卷。
+
+### 运行测试
+
+在 `python-ai` 目录使用 AI 引擎的虚拟环境执行单元测试，无需启动服务或配置模型密钥。
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest test -k "not test_api_"
+```
+
+全量测试还会创建账号、会话和故事，并等待异步剧情大纲生成。使用独立的 MySQL 库、Redis DB、RabbitMQ 虚拟主机和存储目录，运行配套的后端和 AI Worker。将 `AISAY_TEST_BASE_URL` 设置为测试后端的地址，再运行：
+
+```powershell
+$env:AISAY_TEST_BASE_URL = "http://127.0.0.1:8086"
+.\.venv\Scripts\python.exe -m pytest test
+```
 
 ## 项目结构
 
@@ -286,13 +385,14 @@ draft → generating → volume_pending → volume_section_pending
    - 确认 MySQL、Redis、RabbitMQ 已启动
 2. **AI 引擎报错**
    - 检查 `python-ai/api.yml` 中的 API Key
+   - 确认 `config.txt` 位于项目根目录，且连接信息和内部调用令牌与后端一致
    - 确认 RabbitMQ 连接正常
 3. **故事状态变为 failed**
    - 查看 Python 控制台日志
    - 确认 API Key 有效
 4. **图片无法显示**
    - 确认图片生成 API Key 有效
-   - 确认 `storage/` 目录有写入权限
+   - 确认两个 Python 服务使用同一个存储目录，并且该目录可读写
 
 ## 许可证
 

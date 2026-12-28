@@ -17,7 +17,6 @@ import redis_client
 import rabbitmq_client
 import json
 import logging
-from utils.jwt_util import generate_token, validate_token, get_user_id_from_token
 from routers import auth, user, story, chat, file, outline_option, feature_permission, prompt, internal
 from services.result_consumer import start_result_consumer
 from services.chat_persist_consumer import start_chat_persist_consumer
@@ -63,11 +62,7 @@ async def lifespan(app: FastAPI):
 
     # 3.初始化RabbitMQ
     rabbitmq_client.init_rabbitmq()
-    if rabbitmq_client.test_rabbitmq_connection():
-        print("RabbitMQ 连接成功，队列已声明")
-    else:
-        raise RuntimeError("RabbitMQ 连接失败，服务终止启动")
-    app.state.rabbitmq_conn = rabbitmq_client.get_connection()
+    print("RabbitMQ 连接成功，队列已声明")
 
     # 4.启动 RabbitMQ 消费者（后台 daemon 线程）
     start_result_consumer()
@@ -231,15 +226,6 @@ def test_bad_request():
 @app.get("/test-error/500")
 def test_internal_error():
     raise RuntimeError("这是一个测试的 500 内部错误")
-
-
-# main.py 中添加（仅供测试，后续可删除）
-@app.get("/test-jwt")
-def test_jwt():
-    token = generate_token(1, "testuser")
-    valid = validate_token(token)
-    uid = get_user_id_from_token(token)
-    return {"token": token, "valid": valid, "user_id": uid}
 
 
 if __name__ == "__main__":

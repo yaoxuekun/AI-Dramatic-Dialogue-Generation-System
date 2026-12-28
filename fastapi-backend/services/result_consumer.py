@@ -358,34 +358,17 @@ def _save_volume_section(
 
 def _save_section_assets(story_id: int, volume_id: int, asset_data: Dict[str, Any]) -> None:
     """保存小节资产结果。"""
-    characters = asset_data.get("characters", [])
-    scenes = asset_data.get("scenes", [])
-    if not characters and not scenes:
-        return
-
-    # 获取 section_id：从 volumeSection 中的 sectionNumber + volumeId 查找
-    section_number = None
-    if characters:
-        section_number = characters[0].get("sectionNumber")
-    if not section_number and scenes:
-        section_number = scenes[0].get("sectionNumber")
-
     with database.get_db_cursor() as conn:
-        section_id = _find_section_id(conn, volume_id, section_number) if section_number else None
-        if not section_id:
-            logger.warning(
-                f"[result-consumer] 未找到小节, volumeId={volume_id}, "
-                f"sectionNumber={section_number}，跳过资产保存"
+        for section in asset_data.get("sections", []):
+            section_number = section["sectionNumber"]
+            section_id = _find_section_id(conn, volume_id, section_number)
+            if not section_id:
+                logger.warning("未找到资产对应的小节，volumeId=%s, sectionNumber=%s", volume_id, section_number)
+                continue
+            story_repository.save_section_assets(
+                conn, story_id, section_id, section.get("assets", [])
             )
-            return
-        story_repository.save_section_assets(
-            conn,
-            story_id=story_id,
-            section_id=section_id,
-            characters=characters,
-            scenes=scenes,
-        )
-    logger.info(f"[result-consumer] 资产已保存, storyId={story_id}, sectionId={section_id}")
+            logger.info("小节资产已保存，storyId=%s, sectionId=%s", story_id, section_id)
 
 
 def _save_section_script(story_id: int, volume_id: Optional[int], script_data: Dict[str, Any]) -> None:

@@ -1,3 +1,4 @@
+import json
 from typing import Optional, List, Dict, Any, Sequence
 from datetime import datetime
 from pymysql.connections import Connection
@@ -35,8 +36,21 @@ def create_story(
     return cur.lastrowid
 
 
+def _character_appearance(value: Any) -> dict | None:
+    if isinstance(value, str):
+        if not value.strip():
+            return None
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            pass
+    if value is None or isinstance(value, dict):
+        return value
+    return {"description": str(value)}
+
+
 def batch_insert_characters(
-    conn: Connection, story_id: int, characters: List[Dict[str, Any]]
+    conn: Connection, story_id: int, characters: List[Dict[str, Any]], *, commit: bool = True
 ) -> None:
     """
     批量插入角色
@@ -49,21 +63,24 @@ def batch_insert_characters(
         insert into characters(story_id,name,role,description,personality,appearance)
         values (%s, %s, %s, %s, %s, %s)
         """
-    values = [
-        (
-            story_id,
-            c["name"],
-            c["role"],
-            c["description"],
-            c["personality"],
-            c["appearance"],
+    values = []
+    for character in characters:
+        appearance = _character_appearance(character.get("appearance"))
+        values.append(
+            (
+                story_id,
+                character["name"],
+                character.get("role"),
+                character.get("description"),
+                character.get("personality"),
+                json.dumps(appearance, ensure_ascii=False) if appearance is not None else None,
+            )
         )
-        for c in characters
-    ]
 
     cur = conn.cursor()
     cur.executemany(sql, values)
-    conn.commit()
+    if commit:
+        conn.commit()
 
 
 def batch_insert_volume_outlines(
@@ -182,7 +199,10 @@ def find_characters_by_story_id(
         """,
         (story_id,),
     )
-    return cursor.fetchall()
+    characters = cursor.fetchall()
+    for character in characters:
+        character["appearance"] = _character_appearance(character["appearance"])
+    return characters
 
 
 def find_volume_outlines_by_story_id(
@@ -270,6 +290,25 @@ def find_assets_by_story_id(conn: Connection, story_id: int) -> List[Dict[str, A
         ORDER BY id
         """,
         (story_id,),
+    )
+    return cursor.fetchall()
+
+
+def find_assets_by_section_ids(conn: Connection, section_ids: List[int]) -> List[Dict[str, Any]]:
+    if not section_ids:
+        return []
+    placeholders = ",".join(["%s"] * len(section_ids))
+    cursor = conn.cursor()
+    cursor.execute(
+        f"""
+        SELECT links.section_id, a.id, a.story_id, a.asset_type, a.name, a.description,
+               a.image_prompt, a.image_path, a.audio_path
+        FROM story_section_assets links
+        JOIN story_assets a ON a.id = links.asset_id
+        WHERE links.section_id IN ({placeholders})
+        ORDER BY links.section_id, a.id
+        """,
+        section_ids,
     )
     return cursor.fetchall()
 
@@ -372,13 +411,17 @@ def update_story(
     conn.commit()
 
 
-def update_story_status(conn: Connection, story_id: int, status: str) -> None:
+def update_story_status(
+    conn: Connection, story_id: int, status: str, *, expected_status: str | None = None
+) -> None:
     """更新漫剧状态"""
     cur = conn.cursor()
-    cur.execute(
-        "update stories set status = %s, updated_at = %s where id = %s",
-        (status, datetime.now(), story_id),
-    )
+    sql = "update stories set status = %s, updated_at = %s where id = %s"
+    params = (status, datetime.now(), story_id)
+    if expected_status is not None:
+        sql += " and status = %s"
+        params += (expected_status,)
+    cur.execute(sql, params)
     conn.commit()
 
 
@@ -617,19 +660,7 @@ def save_story_outline(
     # 2. 替换角色
     if characters is not None:
         cur.execute("DELETE FROM characters WHERE story_id = %s", (story_id,))
-        for c in characters:
-            cur.execute(
-                """INSERT INTO characters (story_id, name, role, description, personality, appearance)
-                   VALUES (%s, %s, %s, %s, %s, %s)""",
-                (
-                    story_id,
-                    c.get("name", ""),
-                    c.get("role", ""),
-                    c.get("description", ""),
-                    c.get("personality", ""),
-                    c.get("appearance", ""),
-                ),
-            )
+        batch_insert_characters(conn, story_id, characters, commit=False)
 
     conn.commit()
 
@@ -689,59 +720,30 @@ def save_section_assets(
     conn: Connection,
     story_id: int,
     section_id: int,
-    characters: List[Dict[str, Any]],
-    scenes: List[Dict[str, Any]],
+    assets: List[Dict[str, Any]],
 ) -> None:
     """保存小节资产结果：更新已有资产或插入新资产 + 关联到小节"""
     cur = conn.cursor()
-    now = datetime.now()
-
-    def _save_one_asset(asset_type: str, item: Dict[str, Any]) -> None:
-        name = item.get("name", "")
-        matched = item.get("matchedExistingName")
-        image_prompt = item.get("imagePrompt", "")
-        description = item.get("description", "")
-
-        if matched:
-            # 更新已有资产的 image_prompt
-            cur.execute(
-                "UPDATE story_assets SET image_prompt = %s, updated_at = %s "
-                "WHERE story_id = %s AND asset_type = %s AND name = %s",
-                (image_prompt, now, story_id, asset_type, matched),
-            )
-            # 获取已有资产 ID 并关联到当前小节
-            cur.execute(
-                "SELECT id FROM story_assets WHERE story_id = %s AND asset_type = %s AND name = %s",
-                (story_id, asset_type, matched),
-            )
-            row = cur.fetchone()
-            if row:
-                cur.execute(
-                    "INSERT IGNORE INTO story_section_assets (story_id, section_id, asset_id) VALUES (%s, %s, %s)",
-                    (story_id, section_id, row["id"]),
-                )
-        else:
-            # 插入新资产
-            cur.execute(
-                """INSERT INTO story_assets
-                   (story_id, asset_type, name, description, image_prompt, first_section_id, created_at, updated_at)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
-                (story_id, asset_type, name, description, image_prompt, section_id, now, now),
-            )
-            asset_id = cur.lastrowid
-            # 关联到当前小节
-            cur.execute(
-                "INSERT IGNORE INTO story_section_assets (story_id, section_id, asset_id) VALUES (%s, %s, %s)",
-                (story_id, section_id, asset_id),
-            )
-
-    for c in characters:
-        _save_one_asset("CHARACTER", c)
-
-    for s in scenes:
-        _save_one_asset("SCENE", s)
-
-    conn.commit()
+    for asset in assets:
+        cur.execute(
+            """INSERT INTO story_assets
+               (story_id, asset_type, name, description, image_prompt, image_path, first_section_id)
+               VALUES (%s, %s, %s, %s, %s, %s, %s) AS incoming
+               ON DUPLICATE KEY UPDATE
+                   id = LAST_INSERT_ID(story_assets.id),
+                   description = COALESCE(incoming.description, story_assets.description),
+                   image_prompt = COALESCE(incoming.image_prompt, story_assets.image_prompt),
+                   image_path = COALESCE(incoming.image_path, story_assets.image_path),
+                   first_section_id = COALESCE(story_assets.first_section_id, incoming.first_section_id)""",
+            (
+                story_id, asset["assetType"], asset["name"], asset.get("description"),
+                asset.get("imagePrompt"), asset.get("imagePath"), section_id,
+            ),
+        )
+        cur.execute(
+            "INSERT IGNORE INTO story_section_assets (story_id, section_id, asset_id) VALUES (%s, %s, %s)",
+            (story_id, section_id, cur.lastrowid),
+        )
 
 
 def replace_section_scripts(

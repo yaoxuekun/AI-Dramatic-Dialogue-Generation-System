@@ -41,10 +41,7 @@ class TestRegister:
             "email": "",
             "password": "",
         })
-        assert response.status_code in (400, 200)
-        data = response.json()
-        if response.status_code == 200:
-            assert data["code"] != 200
+        assert response.status_code == 422
 
     def test_register_short_password(self, api_client):
         username = f"reg_{uuid.uuid4().hex[:8]}"
@@ -53,10 +50,7 @@ class TestRegister:
             "email": f"{username}@test.com",
             "password": "123",
         })
-        assert response.status_code in (400, 200)
-        data = response.json()
-        if response.status_code == 200:
-            assert data["code"] != 200
+        assert response.status_code == 422
 
 
 class TestLogin:
@@ -118,3 +112,4 @@ class TestUserProfile:
         assert response.status_code == 200
         data = response.json()
         assert data["code"] == 200
+        assert data["data"]["email"] == new_email

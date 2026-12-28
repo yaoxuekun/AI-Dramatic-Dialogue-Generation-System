@@ -11,7 +11,10 @@ import time
 import uuid
 
 # 从 ai_runtime 导入共享的 LLM 实例和工具函数
-from ai_runtime import ConsoleStreamingCallback, invoke_structured_output_with_guard, log_progress, structured_llm_base
+from ai_runtime import (
+    ConsoleStreamingCallback, invoke_structured_output_with_guard, log_progress,
+    structured_output, structured_llm_base,
+)
 
 # 从 models 导入请求/响应/输出模型
 from .models import (
@@ -79,7 +82,7 @@ def generate_story_outline(request: StoryOutlineGenerateRequest) -> StoryOutline
     log_progress(trace_id, f"request accepted, user_id={request.user_id}, genre={request.genre}", started_at)
 
     # 创建结构化输出 LLM：绑定 NovelOutlineOutput 模型，约束大模型输出格式
-    structured_llm = structured_llm_base.with_structured_output(NovelOutlineOutput)
+    structured_llm = structured_output(structured_llm_base, NovelOutlineOutput)
 
     # 构建 LangChain 链：提示词模板 → 结构化 LLM
     chain = load_prompt_template(
@@ -88,8 +91,7 @@ def generate_story_outline(request: StoryOutlineGenerateRequest) -> StoryOutline
         story_style=request.story_style,
     ) | structured_llm
 
-    # 打印链创建完成日志
-    log_progress(trace_id, "structured chain created, invoking Tongyi model in non-streaming mode", started_at)
+    log_progress(trace_id, "structured chain created, invoking the text model", started_at)
 
     # 调用大模型，传入提示词变量。结构化输出必须经过 JSON 修复/验证保护；
     # 最多重新生成 3 次，仍失败则让任务真实失败，避免落库伪造大纲。
@@ -162,7 +164,7 @@ def revise_story_outline(request: StoryOutlineReviseRequest) -> StoryOutlineRevi
     )
 
     # 创建结构化输出 LLM：绑定 OutlineRevisionOutput 模型
-    structured_llm = structured_llm_base.with_structured_output(OutlineRevisionOutput)
+    structured_llm = structured_output(structured_llm_base, OutlineRevisionOutput)
 
     # 构建 LangChain 链
     chain = load_prompt_template(

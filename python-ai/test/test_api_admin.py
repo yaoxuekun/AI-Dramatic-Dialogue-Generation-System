@@ -10,9 +10,8 @@ class TestUserManagement:
 
     def test_list_users_no_permission(self, api_client, auth_headers):
         """普通用户访问用户列表应返回 403 或权限不足。"""
-        response = api_client.get("/api/users", headers=auth_headers)
-        # 普通用户可能返回 403 或 200 但数据受限
-        assert response.status_code in (200, 403)
+        response = api_client.get("/api/user/users", headers=auth_headers)
+        assert response.status_code == 403
 
 
 class TestStoryOutlineOptions:

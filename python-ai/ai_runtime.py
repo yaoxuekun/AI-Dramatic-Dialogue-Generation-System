@@ -34,6 +34,11 @@ from langchain_openai import ChatOpenAI
 
 # BaseCallbackHandler：LangChain 回调基类，用于监听大模型调用的生命周期事件
 from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.messages import SystemMessage
+from langchain_core.prompt_values import PromptValue
+from langchain_core.runnables import RunnableLambda
+from pydantic import BaseModel
+from fastapi import HTTPException
 
 
 LLM_RETRYABLE_ERROR_MARKERS = (
@@ -55,12 +60,6 @@ LLM_RETRYABLE_ERROR_MARKERS = (
 def load_api_config() -> dict:
     """从 python-ai/api.yml 读取大模型 API 配置。
 
-    配置文件包含通义千问和豆包的 API Key，格式示例：
-        tongyi:
-          api_key: "sk-xxx"
-        doubao:
-          ARK_API_KEY: "xxx"
-
     Returns:
         dict: 解析后的配置字典，文件不存在时返回空字典。
     """
@@ -72,58 +71,66 @@ def load_api_config() -> dict:
         return {}
 
     # 读取并解析 YAML 配置，空文件返回空字典
-    return yaml.safe_load(api_config_path.read_text(encoding="utf-8")) or {}
+    return yaml.safe_load(api_config_path.read_text(encoding="utf-8-sig")) or {}
 
 
 # 模块加载时立即读取配置，后续 LLM 实例初始化依赖这些环境变量
 api_config = load_api_config()
 
-# 提取 mimo API Key
-mimo_api_key = str(api_config.get("mimo", {}).get("api_key", "")).strip()
-
-# API 地址
-MIMO_BASE_URL = "https://token-plan-cn.xiaomimimo.com/v1"
-MIMO_MODEL = "mimo-v2.5-pro"
-
-
-# ── LLM 实例定义 ──────────────────────────────────────────────────────
-# mimo-v2.5 模型，不同场景使用不同参数配置
-
-# 温度为 0 的 LLM：用于需要确定性输出的场景（如判断分卷数量、小节数量、资产识别）
-llm_temperature_0 = ChatOpenAI(
-    model=MIMO_MODEL,
-    api_key=mimo_api_key or "dummy",
-    base_url=MIMO_BASE_URL,
-    temperature=0,
-    streaming=False,
+# 兼容原先的 mimo 配置。llm 配置使用标准 Bearer 鉴权。
+legacy_mimo = "llm" not in api_config
+llm_config = (api_config.get("mimo" if legacy_mimo else "llm") or {})
+llm_api_key = str(
+    os.getenv("LLM_API_KEY")
+    or (os.getenv("MIMO_API_KEY") if legacy_mimo else None)
+    or llm_config.get("api_key")
+    or ""
+).strip()
+llm_base_url = llm_config.get("base_url") or (
+    "https://api.xiaomimimo.com/v1" if legacy_mimo else ""
 )
+llm_model = llm_config.get("model") or ("mimo-v2.6-pro" if legacy_mimo else "")
 
-# 结构化输出 LLM：用于需要返回 JSON 结构的场景（如大纲生成、分卷生成、脚本生成）
-structured_llm_base = ChatOpenAI(
-    model=MIMO_MODEL,
-    api_key=mimo_api_key or "dummy",
-    base_url=MIMO_BASE_URL,
-    temperature=0.8,
-    streaming=False,
-)
 
-# 流式文本 LLM：用于生成长篇正文的场景（如小节故事生成）
-streaming_text_llm_base = ChatOpenAI(
-    model=MIMO_MODEL,
-    api_key=mimo_api_key or "dummy",
-    base_url=MIMO_BASE_URL,
-    temperature=0.8,
-    streaming=True,
-)
+def _create_llm(temperature: float, *, streaming: bool = False) -> ChatOpenAI:
+    options = {}
+    if legacy_mimo:
+        options["default_headers"] = {"api-key": llm_api_key} if llm_api_key else None
+        options["extra_body"] = {"thinking": {"type": "disabled"}}
+    if "extra_body" in llm_config:
+        options["extra_body"] = llm_config["extra_body"]
+    return ChatOpenAI(
+        model=llm_model or "unconfigured",
+        api_key=llm_api_key or "missing-api-key",
+        base_url=llm_base_url or "http://127.0.0.1",
+        temperature=temperature,
+        streaming=streaming,
+        **options,
+    )
 
-# 路由LLM
-Router = ChatOpenAI(
-    model=MIMO_MODEL,
-    api_key=mimo_api_key or "dummy",
-    base_url=MIMO_BASE_URL,
-    temperature=0,
-    streaming=False,
-)
+
+llm_temperature_0 = _create_llm(0)
+structured_llm_base = _create_llm(0.8)
+streaming_text_llm_base = _create_llm(0.8, streaming=True)
+Router = llm_temperature_0
+
+
+def require_llm_config() -> None:
+    if not llm_api_key or llm_api_key in {"your_llm_api_key", "your_mimo_api_key"}:
+        raise HTTPException(status_code=503, detail="请配置 python-ai/api.yml 中的文本模型 API Key")
+    if not llm_base_url or not llm_model:
+        raise HTTPException(status_code=503, detail="请配置文本模型的 base_url 和 model")
+
+
+def structured_output(llm: ChatOpenAI, output_model: type[BaseModel]):
+    """通过 OpenAI 兼容的 JSON 模式返回数据，并使用 Pydantic 校验。"""
+    schema = json.dumps(output_model.model_json_schema(), ensure_ascii=False, separators=(",", ":"))
+    instruction = SystemMessage(content=f"只返回一个符合以下 JSON Schema 的 JSON 对象：\n{schema}")
+
+    def add_schema(prompt: PromptValue):
+        return [instruction, *prompt.to_messages()]
+
+    return RunnableLambda(add_schema) | llm.with_structured_output(output_model, method="json_mode")
 
 
 def get_image_client():
@@ -142,10 +149,11 @@ def get_image_client():
     from openai import OpenAI
 
     # 从 api.yml 读取图片 API Key
-    api_key = str(api_config.get("image", {}).get("api_key", "")).strip()
-    base_url = str(api_config.get("image", {}).get("base_url", "https://api.ppkey.cc/v1")).strip()
-    if not api_key:
-        raise RuntimeError("Image API Key is required for GPT Image 2 generation")
+    image_config = api_config.get("image") or {}
+    api_key = str(image_config.get("api_key") or "").strip()
+    base_url = image_config.get("base_url") or "https://api.ppkey.cc/v1"
+    if not api_key or api_key in {"your_image_api_key", "your_gpt_image_api_key"}:
+        raise RuntimeError("请配置 python-ai/api.yml 中的生图 API Key")
 
     # 创建 OpenAI 客户端（图片生成较慢，设置较长超时）
     return OpenAI(

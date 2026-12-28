@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from pymysql.connections import Connection
 from math import ceil
+from urllib.parse import quote
 from repositories import story_repository, chat_session_repository, deleted_story_repository
 from schemas.story import (
     StoryUpdateRequest,
@@ -24,9 +25,7 @@ from schemas.story import (
 from schemas.common import success_response
 from database import get_db
 from dependencies import get_current_user
-import json
-from rabbitmq_client import publish_message
-from config import settings
+from services.task_publisher import submit_story_task
 from constants import TaskType, StoryStatus, BUSY_STATUSES
 from utils.file_storage import save_upload_file, delete_file
 from utils.docx_export import export_story_docx
@@ -105,13 +104,10 @@ def _build_story_detail_response(conn: Connection, story: dict) -> dict:
                 scripts_by_section[section_id] = []
             scripts_by_section[section_id].append(sc)
 
-    # 查询所有资产，按 first_section_id 分组
     assets_raw = story_repository.find_assets_by_story_id(conn, story_id)
     assets_by_section = {}
-    for a in assets_raw:
-        sid = a.get("first_section_id")
-        if sid:
-            assets_by_section.setdefault(sid, []).append(a)
+    for asset in story_repository.find_assets_by_section_ids(conn, section_ids):
+        assets_by_section.setdefault(asset["section_id"], []).append(asset)
 
     volumes = []
     for v in volumes_raw:
@@ -276,10 +272,7 @@ def generate_story(
         "plot": req.plot,
     }
 
-    publish_message(
-        routing_key=settings.RABBITMQ_ROUTING_KEY_STORY_REQUEST,
-        message_body=json.dumps(task_message, ensure_ascii=False),
-    )
+    submit_story_task(conn, task_message, StoryStatus.GENERATING)
 
     # 5.返回新建的 story 数据
     story = story_repository.find_by_id(conn, story_id)
@@ -305,9 +298,6 @@ def revise_story_outline(
     story = story_repository.find_by_id_and_user_id(conn, story_id, user_id)
     check_story(story)
 
-    # 3.更新状态为revising
-    story_repository.update_story_status(conn, story_id, "revising")
-
     # 4.投递 RabbitMQ 任务
     characters = story_repository.find_characters_by_story_id(conn, story_id)
     task_message = {
@@ -323,10 +313,7 @@ def revise_story_outline(
         "suggestion": req.suggestion,
     }
 
-    publish_message(
-        routing_key=settings.RABBITMQ_ROUTING_KEY_STORY_REQUEST,
-        message_body=json.dumps(task_message, ensure_ascii=False),
-    )
+    submit_story_task(conn, task_message, StoryStatus.REVISING)
 
     # 5.返回最新story
     return get_story_detail(story_id, current_user, conn)
@@ -393,9 +380,6 @@ def generate_volume_outline(
     story = story_repository.find_by_id_and_user_id(conn, story_id, user_id)
     check_story(story)
 
-    # 2.更改状态（不删除旧分卷，等新数据生成成功后再清理）
-    story_repository.update_story_status(conn, story_id, "generating")
-
     # 5.投递 RabbitMQ 任务
     characters = story_repository.find_characters_by_story_id(conn, story_id)
     task_message = {
@@ -418,10 +402,7 @@ def generate_volume_outline(
         ],
     }
 
-    publish_message(
-        settings.RABBITMQ_ROUTING_KEY_STORY_REQUEST,
-        message_body=json.dumps(task_message, ensure_ascii=False),
-    )
+    submit_story_task(conn, task_message, StoryStatus.GENERATING)
 
     return success_response(
         _build_story_detail_response(conn, story),
@@ -458,9 +439,6 @@ def revise_volume_outline(
             detail="该漫剧还没有分卷大纲，请先生成分卷",
         )
 
-    # 4. 更改状态为 volume_revising
-    story_repository.update_story_status(conn, story_id, "volume_revising")
-
     # 5. 投递 RabbitMQ 任务
     characters = story_repository.find_characters_by_story_id(conn, story_id)
     task_message = {
@@ -472,15 +450,30 @@ def revise_volume_outline(
         "storyStyle": story["style"] or "",
         "storySummary": story["synopsis"] or "",
         "outline": story["full_content"] or "",
-        "mainCharacters": [{"name": c["name"], "role": c.get("role", "")} for c in characters],
-        "volumeOutlines": existing_volumes,
+        "mainCharacters": [
+            {
+                "name": character["name"],
+                "role": character.get("role") or "",
+                "description": character.get("description") or "",
+                "personality": character.get("personality") or "",
+                "appearance": character.get("appearance"),
+            }
+            for character in characters
+        ],
+        "volumeOutlines": [
+            {
+                "volumeNumber": volume["volume_number"],
+                "title": volume["title"],
+                "summary": volume.get("summary") or "",
+                "content": volume.get("content") or "",
+                "endingHook": volume.get("ending_hook") or "",
+            }
+            for volume in existing_volumes
+        ],
         "suggestion": req.suggestion,
     }
 
-    publish_message(
-        routing_key=settings.RABBITMQ_ROUTING_KEY_STORY_REQUEST,
-        message_body=json.dumps(task_message, ensure_ascii=False),
-    )
+    submit_story_task(conn, task_message, StoryStatus.VOLUME_REVISING)
 
     # 6.返回 story
     return get_story_detail(story_id, current_user, conn)
@@ -553,7 +546,6 @@ def generate_volume_sections(
     story_repository.delete_sections_by_volume_id(conn, volume_id)
 
     # 4.更改status
-    story_repository.update_story_status(conn, story_id, "volume_section_pending")
 
     # 5.投递 RabbitMQ 任务
     characters = story_repository.find_characters_by_story_id(conn, story_id)
@@ -590,10 +582,7 @@ def generate_volume_sections(
         ],
     }
 
-    publish_message(
-        routing_key=settings.RABBITMQ_ROUTING_KEY_STORY_REQUEST,
-        message_body=json.dumps(task_message, ensure_ascii=False),
-    )
+    submit_story_task(conn, task_message, StoryStatus.VOLUME_SECTION_PENDING)
 
     # 6.返回 story
     return get_story_detail(story_id, current_user, conn)
@@ -621,7 +610,6 @@ def generate_volume_story(
             status_code=status.HTTP_404_NOT_FOUND, detail="分卷不存在或不属于该漫剧"
         )
 
-    story_repository.update_story_status(conn, story_id, "volume_story_pending")
 
     characters = story_repository.find_characters_by_story_id(conn, story_id)
     task_message = {
@@ -641,10 +629,7 @@ def generate_volume_story(
         "mainCharacters": [{"name": c["name"], "role": c.get("role", "")} for c in characters],
     }
 
-    publish_message(
-        routing_key=settings.RABBITMQ_ROUTING_KEY_STORY_REQUEST,
-        message_body=json.dumps(task_message, ensure_ascii=False),
-    )
+    submit_story_task(conn, task_message, StoryStatus.VOLUME_STORY_PENDING)
 
     return get_story_detail(story_id, current_user, conn)
 
@@ -681,10 +666,12 @@ def generate_section_assets(
         )
 
     # 3.更改 status
-    story_repository.update_story_status(conn, story_id, "section_asset_pending")
 
     # 4.获取已有资产
-    existing_assets = story_repository.find_assets_by_story_id(conn, story_id)
+    existing_assets = [
+        AssetResponse(**asset).model_dump(by_alias=True)
+        for asset in story_repository.find_assets_by_story_id(conn, story_id)
+    ]
 
     # 5.投递 RabbitMQ 任务
     characters = story_repository.find_characters_by_story_id(conn, story_id)
@@ -730,10 +717,7 @@ def generate_section_assets(
         "existingAssets": existing_assets,
     }
 
-    publish_message(
-        routing_key=settings.RABBITMQ_ROUTING_KEY_STORY_REQUEST,
-        message_body=json.dumps(task_message, ensure_ascii=False, default=str),
-    )
+    submit_story_task(conn, task_message, StoryStatus.SECTION_ASSET_PENDING)
 
     # 6. 返回story
     return get_story_detail(story_id, current_user, conn)
@@ -771,7 +755,6 @@ def generate_section_script(
         )
 
     # 3.更改 status
-    story_repository.update_story_status(conn, story_id, "section_script_pending")
 
     # 4. 构造 RabbitMQ 任务消息
     characters = story_repository.find_characters_by_story_id(conn, story_id)
@@ -817,17 +800,15 @@ def generate_section_script(
     }
 
     # 5. 投递到 RabbitMQ
-    publish_message(
-        routing_key=settings.RABBITMQ_ROUTING_KEY_STORY_REQUEST,
-        message_body=json.dumps(task_message, ensure_ascii=False, default=str),
-    )
+    submit_story_task(conn, task_message, StoryStatus.SECTION_SCRIPT_PENDING)
 
     # 6. 返回最新数据
     return get_story_detail(story_id, current_user, conn)
 
 
 # ====== 4.11 人物音频上传 ======
-@router.post("/story/{story_id}/assets/{asset_id}/audio")
+@router.post("/{story_id}/assets/{asset_id}/audio")
+@router.post("/story/{story_id}/assets/{asset_id}/audio", include_in_schema=False)
 def upload_asset_audio(
     story_id: int,
     asset_id: int,
@@ -869,16 +850,16 @@ def upload_asset_audio(
             detail=f"文件保存失败: {str(e)}",
         )
 
-    # 4. 如果已有旧音频，删除旧文件
+    try:
+        story_repository.update_asset_audio_path(conn, asset_id, relative_path)
+    except Exception:
+        delete_file(relative_path)
+        raise
+
     if asset.get("audio_path"):
         delete_file(asset["audio_path"])
 
-    # 5.更新数据库
-    story_repository.update_asset_audio_path(conn, asset_id, relative_path)
-
-    return success_response(
-        data={"asset_id": asset_id, "audio_path": relative_path}, message="音频上传成功"
-    )
+    return get_story_detail(story_id, current_user, conn)
 
 
 # ====== 导出剧本为 Word 文档 ======
@@ -901,5 +882,5 @@ def export_docx(
     return StreamingResponse(
         buf,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename, safe='')}"},
     )

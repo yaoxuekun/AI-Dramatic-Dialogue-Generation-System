@@ -9,10 +9,10 @@ import time
 import uuid
 
 # FastAPI 工具导入
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
 # 从 ai_runtime 导入日志函数
-from ai_runtime import log_progress
+from ai_runtime import log_progress, require_llm_config
 
 # 从 chat_agent_pkg 导入各阶段处理函数和模型
 from chat_agent_pkg.memory import update_memory             # 记忆更新
@@ -23,7 +23,7 @@ from chat_agent_pkg.sub_agents import run_sub_agent         # 子 Agent 执行
 
 
 # 创建对话 Agent 路由器，最终在 main.py 中挂载到 app
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_llm_config)])
 
 
 @router.post("/api/chat/agent", response_model=ChatAgentResponse)

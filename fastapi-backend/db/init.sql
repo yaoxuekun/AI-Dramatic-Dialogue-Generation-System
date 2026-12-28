@@ -6,12 +6,6 @@ CREATE DATABASE IF NOT EXISTS springcloud
     CHARACTER SET utf8mb4
     COLLATE utf8mb4_unicode_ci;
 
-CREATE USER IF NOT EXISTS 'aisay'@'localhost' IDENTIFIED BY 'aisay_pass';
-CREATE USER IF NOT EXISTS 'aisay'@'%' IDENTIFIED BY 'aisay_pass';
-GRANT ALL PRIVILEGES ON springcloud.* TO 'aisay'@'localhost';
-GRANT ALL PRIVILEGES ON springcloud.* TO 'aisay'@'%';
-FLUSH PRIVILEGES;
-
 USE springcloud;
 
 SET NAMES utf8mb4;
@@ -91,10 +85,22 @@ CREATE TABLE IF NOT EXISTS stories (
         ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-ALTER TABLE chat_sessions
-    ADD CONSTRAINT fk_chat_sessions_story
-        FOREIGN KEY (story_id) REFERENCES stories(id)
-        ON DELETE SET NULL;
+-- 首次初始化和中途重试都只添加一次外键。
+SET @add_chat_story_fk = IF(
+    EXISTS (
+        SELECT 1
+        FROM information_schema.REFERENTIAL_CONSTRAINTS
+        WHERE CONSTRAINT_SCHEMA = DATABASE()
+          AND TABLE_NAME = 'chat_sessions'
+          AND CONSTRAINT_NAME = 'fk_chat_sessions_story'
+    ),
+    'SELECT 1',
+    'ALTER TABLE chat_sessions ADD CONSTRAINT fk_chat_sessions_story
+        FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE SET NULL'
+);
+PREPARE add_chat_story_fk FROM @add_chat_story_fk;
+EXECUTE add_chat_story_fk;
+DEALLOCATE PREPARE add_chat_story_fk;
 
 CREATE TABLE IF NOT EXISTS characters (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -247,10 +253,7 @@ VALUES
     ('STYLE', '赛博朋克霓虹', '霓虹灯光、未来都市、冷暖强对比。', 50, 1),
     ('STYLE', '水彩治愈系', '柔和色彩、水彩肌理、温暖轻盈氛围。', 60, 1),
     ('STYLE', '复古港漫', '高饱和色彩、强烈动作张力、复古漫画气质。', 70, 1)
-ON DUPLICATE KEY UPDATE
-    description = VALUES(description),
-    sort_order = VALUES(sort_order),
-    enabled = VALUES(enabled);
+ON DUPLICATE KEY UPDATE id = story_outline_options.id;
 
 CREATE TABLE IF NOT EXISTS ai_prompts (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -332,12 +335,7 @@ VALUES
     ('prompt.manage', 'Prompt 管理', '系统管理', '管理默认 Prompt 和特定 Prompt。', 'ADMIN,ROOT', 1, 220),
     ('user.manage', '用户权限管理', '系统管理', '查看用户列表并设置用户角色。', 'ROOT', 1, 230),
     ('featurePermission.manage', '功能权限管理', '系统管理', '设置各功能操作允许哪些角色使用。', 'ROOT', 1, 240)
-ON DUPLICATE KEY UPDATE
-    feature_name = VALUES(feature_name),
-    category = VALUES(category),
-    description = VALUES(description),
-    enabled = VALUES(enabled),
-    sort_order = VALUES(sort_order);
+ON DUPLICATE KEY UPDATE id = feature_permissions.id;
 
 CREATE TABLE IF NOT EXISTS scenes (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,

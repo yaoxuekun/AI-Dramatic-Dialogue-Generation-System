@@ -193,6 +193,19 @@ class TestParseVolumeSectionText:
         result = parse_volume_section_text(text, 3)
         assert result.title == "第 3 节"
 
+    def test_opening_tags_as_delimiters(self):
+        text = "<title>灯塔\n<summary>夜半响铃\n<content>守塔人走上楼梯。\n<endingHook>铃声又响了。"
+        result = parse_volume_section_text(text, 1)
+        assert result.title == "灯塔"
+        assert result.summary == "夜半响铃"
+        assert result.content == "守塔人走上楼梯。"
+        assert result.ending_hook == "铃声又响了。"
+
+    def test_truncated_content_raises_502(self):
+        with pytest.raises(HTTPException) as exc_info:
+            parse_volume_section_text("<content>没有结尾的正文", 1)
+        assert exc_info.value.status_code == 502
+
     def test_missing_content_raises_502(self):
         text = "<title>标题</title><summary>摘要</summary>"
         with pytest.raises(HTTPException) as exc_info:

@@ -3,6 +3,7 @@ import os
 import uuid
 import shutil
 from datetime import datetime
+from pathlib import Path
 from typing import Optional
 from fastapi import UploadFile, HTTPException, status
 from config import settings
@@ -69,7 +70,7 @@ def generate_file_path(category: str, filename: str) -> str:
     ext = get_file_extension(filename)
     date_str = datetime.now().strftime("%Y-%m-%d")
     unique_name = f"{uuid.uuid4().hex}{ext}"
-    return os.path.join(category, date_str, unique_name)
+    return f"{category}/{date_str}/{unique_name}"
 
 
 def save_upload_file(file: UploadFile, category: str = "character-audio") -> str:
@@ -148,7 +149,7 @@ def save_file(file: UploadFile, category: str = "resources") -> dict:
         shutil.copyfileobj(file.file, f)
 
     # 6.生成访问 URL
-    file_url = f"/api/files/{relative_path.replace(os.sep, '/')}"
+    file_url = f"/api/files/{relative_path}"
 
     return {
         "originalFilename": file.filename,
@@ -170,14 +171,14 @@ def save_file_from_bytes(
     validate_file(filename, file_size)
 
     relative_path = generate_file_path(category, filename)
-    full_path = os.path.join(settings.STORAGE_ROOT_PATh, relative_path)
+    full_path = os.path.join(settings.STORAGE_ROOT_PATH, relative_path)
 
     os.makedirs(os.path.dirname(full_path), exist_ok=True)
 
     with open(full_path, "wb") as f:
         f.write(file_content)
 
-    file_url = f"/api/files/{relative_path.replace(os.sep, '/')}"
+    file_url = f"/api/files/{relative_path}"
 
     return {
         "originalFilename": filename,
@@ -200,6 +201,11 @@ def validate_path_safety(relative_path: str) -> None:
     # 2.规范化路径检查
     normalized = os.path.normpath(relative_path)
     if normalized.startswith("..") or os.path.isabs(normalized):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="非法的文件路径"
+        )
+    storage_root = Path(settings.STORAGE_ROOT_PATH).resolve()
+    if not (storage_root / normalized).resolve().is_relative_to(storage_root):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="非法的文件路径"
         )

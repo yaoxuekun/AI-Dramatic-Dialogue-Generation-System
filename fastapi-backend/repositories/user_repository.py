@@ -96,7 +96,7 @@ def check_username_exists_excluding_user(
     """
     cursor = conn.cursor()
     cursor.execute(
-        "select id from users where username = %s and user_id != %s and role != 'deleted'",
+        "select id from users where username = %s and id != %s and role != 'deleted'",
         (username, user_id),
     )
     return cursor.fetchone() is not None
