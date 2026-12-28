@@ -57,26 +57,53 @@
 
 ### 前置要求
 
-- **Node.js 18+** (`node -v`)
+- **Node.js 18+ 和 npm 9+** (`node -v`、`npm -v`)
 - **Python 3.11 或 3.12** (`python --version`)
 - **MySQL 8.0**
 - **Redis 7**
 - **RabbitMQ 3.12+**
 
-Windows 可使用 Docker Desktop 的 Linux 容器运行三个基础设施服务。应用进程在宿主机上运行。已经安装 MySQL、Redis 和 RabbitMQ 时，可以直接使用现有服务。
+Windows 可以直接运行 MySQL、Redis、RabbitMQ 和三个应用进程。也可以用 Docker Desktop 运行基础设施。已经运行的服务可以直接复用。
 
 ### 环境配置
 
 下列配置命令从项目根目录执行。使用下载的 ZIP 时，解压后进入项目目录即可。
 
-1. **克隆项目**
+#### 获取代码
 
 ```bash
 git clone https://github.com/yaoxuekun/AI-Dramatic-Dialogue-Generation-System.git
 cd AI-Dramatic-Dialogue-Generation-System
 ```
 
-2. **启动基础设施**
+#### 启动基础设施
+
+##### 原生 Windows
+
+以下步骤适用于 Windows 10/11 x64。已安装对应服务时，可以直接检查端口并继续初始化数据库。
+
+1. **MySQL 8.0**。用安装器安装 MySQL Server 8.0，将其配置为 Windows 服务，保留 TCP 端口 `3306` 并设置 `root` 密码。在 `services.msc` 中确认 MySQL 服务已启动，默认服务名通常是 `MySQL80`。[MySQL Windows 安装说明](https://dev.mysql.com/doc/refman/8.0/en/windows-installation.html) · [MySQL 安装器下载](https://dev.mysql.com/downloads/installer/)
+2. **Redis 7**。下载 Redis 7.4 系列的 Windows x64 Cygwin 社区版 ZIP，解压后在 PowerShell 中进入 `redis-server.exe` 所在目录，执行下面的命令。数据文件保存在该目录，保持窗口运行。[Redis Windows 社区版发布页](https://github.com/redis-windows/redis-windows/releases)
+
+   ```powershell
+   .\redis-server.exe --bind 127.0.0.1 --port 6379 --protected-mode yes --appendonly yes
+   ```
+
+   在另一个 PowerShell 窗口进入同一目录，执行 `.\redis-cli.exe -h 127.0.0.1 -p 6379 ping`，应返回 `PONG`。
+
+3. **RabbitMQ**。按兼容表选择 RabbitMQ 和 64 位 Erlang/OTP 版本。用管理员权限先装 Erlang，再装 RabbitMQ。安装完成后在 `services.msc` 中确认 `RabbitMQ` 服务正在运行，应用端口为 `5672`。同一台电脑上的本地开发可以使用默认的 `guest` / `guest` 和虚拟主机 `/`。[RabbitMQ Windows 安装说明](https://www.rabbitmq.com/docs/install-windows) · [Erlang 版本兼容表](https://www.rabbitmq.com/docs/which-erlang)
+
+用 PowerShell 检查三个服务端口。
+
+```powershell
+3306, 6379, 5672 | ForEach-Object {
+    Test-NetConnection -ComputerName 127.0.0.1 -Port $_ -InformationLevel Quiet
+}
+```
+
+三个端口都应返回 `True`。既有服务使用不同端口时，将测试命令和应用配置改为实际端口。
+
+##### Docker（可选）
 
 以下命令用于首次创建容器。执行前把三个 `REPLACE_...` 替换为各自的密码。端口映射仅绑定到本机，命名卷用于保存数据。
 
@@ -88,7 +115,7 @@ docker run -d --name aisay-rabbitmq --hostname aisay-rabbitmq --restart unless-s
 
 容器已创建时，通过 `docker start aisay-mysql aisay-redis aisay-rabbitmq` 启动。首次创建的密码保存在数据卷对应的服务中。
 
-3. **初始化数据库**
+#### 初始化数据库
 
 等待 MySQL 可连接后，从项目根目录执行。使用上面的容器时，可直接使用容器内的 MySQL 客户端：
 
@@ -97,7 +124,23 @@ docker cp fastapi-backend/db/init.sql aisay-mysql:/tmp/aisay-init.sql
 docker exec -it aisay-mysql mysql --default-character-set=utf8mb4 -u root -p -e "source /tmp/aisay-init.sql"
 ```
 
-使用已有 MySQL 服务时，从项目根目录执行下列命令。应用账号需要对 `springcloud.*` 具有 `SELECT`、`INSERT`、`UPDATE` 和 `DELETE` 权限。
+使用原生 Windows MySQL 时，从项目根目录执行以下命令。按实际安装目录调整 `$mysql`，两次提示都输入 MySQL 管理员密码。第一条导入建表脚本，第二条进入 MySQL 控制台。
+
+```powershell
+$mysql = 'C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql.exe'
+& $mysql -h 127.0.0.1 --default-character-set=utf8mb4 -u root -p -e 'source fastapi-backend/db/init.sql'
+& $mysql -h 127.0.0.1 -u root -p
+```
+
+首次创建本地应用账号时，在 `mysql>` 提示符下执行以下 SQL，先把占位符替换为应用账号的密码。已有应用账号时，可以沿用该账号并确认它拥有同样的数据库权限。
+
+```sql
+CREATE USER 'aisay'@'localhost' IDENTIFIED BY 'REPLACE_MYSQL_APP_PASSWORD';
+GRANT SELECT, INSERT, UPDATE, DELETE ON springcloud.* TO 'aisay'@'localhost';
+EXIT;
+```
+
+使用其他系统上已有的 MySQL 服务时，从项目根目录运行下面的命令，并为应用账号授予上述数据库权限。
 
 ```shell
 mysql -h 127.0.0.1 --default-character-set=utf8mb4 -u root -p -e "source fastapi-backend/db/init.sql"
@@ -105,7 +148,9 @@ mysql -h 127.0.0.1 --default-character-set=utf8mb4 -u root -p -e "source fastapi
 
 脚本会创建数据表及默认题材、风格和权限配置。已有配置值会保留。旧版本数据库的升级应按原版本补齐对应迁移，初始化脚本主要用于新库和重复初始化。
 
-4. **复制配置模板**
+#### 复制配置模板
+
+首次配置时复制模板。已有配置时，在原文件里补齐对应项。
 
 ```powershell
 Copy-Item fastapi-backend/.env.example fastapi-backend/.env
@@ -119,10 +164,8 @@ cp config.txt.example config.txt
 cp python-ai/api.yml.example python-ai/api.yml
 ```
 
-已有配置时，补齐文件中的对应项。
-
-- `fastapi-backend/.env` 填写 MySQL、Redis、RabbitMQ 连接信息并设置随机的 `jwt_secret`。使用上面的容器时，MySQL 用户与 RabbitMQ 用户均填 `aisay`，密码分别填写容器创建时设置的应用密码和 RabbitMQ 密码。
-- 根目录的 `config.txt` 供 AI 引擎读取数据库提示词、消费 RabbitMQ 任务和调用后端内部接口。MySQL 和 RabbitMQ 的连接信息（包括 RabbitMQ 的虚拟主机）应与 `.env` 一致。
+- `fastapi-backend/.env` 填写 MySQL、Redis、RabbitMQ 连接信息并设置随机的 `jwt_secret`。按原生 Windows 示例部署时，MySQL 用户填 `aisay`，密码填创建应用账号时设置的密码。使用本机默认 RabbitMQ 账号时，用户名和密码均为 `guest`。按 Docker 示例部署时，MySQL 和 RabbitMQ 用户均填 `aisay`，密码分别填写创建容器时设置的密码。
+- 根目录的 `config.txt` 供 AI 引擎读取数据库提示词、消费 RabbitMQ 任务和调用后端内部接口。MySQL 和 RabbitMQ 的连接信息（包括 RabbitMQ 的虚拟主机）应与 `.env` 一致。按本机默认端口部署时，保留模板中的 `127.0.0.1`、数据库 `springcloud` 和 RabbitMQ 虚拟主机 `/`。
 - `.env` 的 `internal_ai_token` 和 `config.txt` 的 `backend_internal.token` 应使用同一个随机值，与 `jwt_secret` 分开生成。可运行两次 `python -c "import secrets; print(secrets.token_hex(32))"`。
 - 对话和剧本文本生成共用 `python-ai/api.yml` 的 `llm`。填写 `api_key` 和所选模型的 `model` ID。直接使用 OpenAI 时，`base_url` 填 `https://api.openai.com/v1`。使用其他 OpenAI 兼容服务时，填写服务商提供的 API 基础地址，省略末尾的 `/chat/completions`。选择支持流式输出、JSON 模式和工具调用的模型。服务商要求额外请求参数时，可在 `llm.extra_body` 中配置。
 - 生图服务使用同一文件中的 `image`，单独填写 `api_key`、`base_url` 和 `model`。模板中的 `gpt-image-2.6` 是生图网关的模型示例。修改配置后重启 AI 引擎。
@@ -153,13 +196,15 @@ python -m venv .venv
 
 在 Linux 或 macOS 上，创建虚拟环境后，将上述 `.\.venv\Scripts\python.exe` 替换为 `./.venv/bin/python`。
 
-**窗口 3 — Vue 前端**
+**窗口 3 — Vue 前端（PowerShell）**
 
-```shell
+```powershell
 cd frontend
-npm ci
-npm run dev
+npm.cmd ci
+npm.cmd run dev
 ```
+
+Linux 和 macOS 使用 `npm ci` 和 `npm run dev`。初次启动成功后，Windows 日常启动先确认 MySQL 和 RabbitMQ 服务正在运行，按上面的命令启动 Redis，再分别执行三个窗口的最后一条启动命令。依赖更新后重新安装对应服务的依赖。
 
 ### 访问应用
 
