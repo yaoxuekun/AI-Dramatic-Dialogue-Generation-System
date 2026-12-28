@@ -168,7 +168,7 @@ def send_message(
     java_method = ai_result.get("javaMethod", "story.none")
     java_method_args = ai_result.get("javaMethodArgs", {})
     dispatch_result = dispatch_java_method(
-        user_id, java_method, java_method_args, user_role=current_user["role"]
+        user_id, java_method, java_method_args, user_role=current_user["role"], session_id=session_id
     )
 
     # 6. 保存 AI 回复到 Redis

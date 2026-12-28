@@ -8,16 +8,19 @@ import logging
 from typing import Any, Dict
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 from pymysql.connections import Connection
 import database
 from repositories import story_repository, outline_option_repository, prompt_repository, deleted_story_repository
 from routers import story as story_routes
-from schemas.story import OutlineReviseRequest
+from schemas.story import OutlineReviseRequest, StoryGenerateRequest
 
 logger = logging.getLogger(__name__)
 
 
-def dispatch_java_method(user_id: int, method: str, args: Dict[str, Any], *, user_role: str) -> str:
+def dispatch_java_method(
+    user_id: int, method: str, args: Dict[str, Any], *, user_role: str, session_id: int
+) -> str:
     """
     白名单分发：根据 method 执行对应操作
 
@@ -25,6 +28,8 @@ def dispatch_java_method(user_id: int, method: str, args: Dict[str, Any], *, use
         user_id: 当前用户 ID
         method: AI 返回的方法名
         args: 方法参数
+        user_role: 当前用户角色
+        session_id: 后端已校验的当前会话 ID
 
     Returns:
         执行结果描述
@@ -40,7 +45,7 @@ def dispatch_java_method(user_id: int, method: str, args: Dict[str, Any], *, use
 
     with database.get_db_cursor() as conn:
         try:
-            return _dispatch(conn, user_id, method, args)
+            return switch(method, conn, user_id, args, session_id=session_id)
         except HTTPException as exc:
             return str(exc.detail)
         except Exception as e:
@@ -48,17 +53,13 @@ def dispatch_java_method(user_id: int, method: str, args: Dict[str, Any], *, use
             return f"操作执行失败: {str(e)}"
 
 
-def _dispatch(conn: Connection, user_id: int, method: str, args: Dict[str, Any]) -> str:
-    """内部白名单分发"""
-    return switch(method, conn, user_id, args)
-
-
-def switch(method: str, conn: Connection, user_id: int, args: Dict[str, Any]) -> str:
+def switch(method: str, conn: Connection, user_id: int, args: Dict[str, Any], *, session_id: int) -> str:
     """白名单 switch"""
     handlers = {
         # 漫剧模块
         "story.list": lambda: _story_list(conn, user_id),
         "story.detail": lambda: _story_detail(conn, user_id, args),
+        "story.generate": lambda: _story_generate(conn, user_id, session_id, args),
         "story.updateBasic": lambda: _story_update_basic(conn, user_id, args),
         "story.updateDetail": lambda: _story_update_detail(conn, user_id, args),
         "story.reviseOutline": lambda: _story_revise_outline(conn, user_id, args),
@@ -90,6 +91,22 @@ def switch(method: str, conn: Connection, user_id: int, args: Dict[str, Any]) ->
 
 
 # ── 漫剧模块 ──────────────────────────────────────────────────
+
+def _story_generate(conn: Connection, user_id: int, session_id: int, args: Dict[str, Any]) -> str:
+    genre = args.get("genre") or args.get("theme")
+    style = args.get("style") or args.get("storyStyle")
+    if not all(isinstance(value, str) and value.strip() for value in (genre, style)):
+        return "生成剧情大纲需要题材和风格，请补充后再试。"
+
+    try:
+        request = StoryGenerateRequest(
+            session_id=session_id, genre=genre.strip(), style=style.strip(), plot=args.get("plot")
+        )
+    except ValidationError:
+        return "题材和风格各限 100 字，剧情须为文字。"
+
+    return story_routes.generate_story(request, {"id": user_id}, conn).message
+
 
 def _story_list(conn: Connection, user_id: int) -> str:
     stories = story_repository.find_by_user_id_paginated(conn, user_id, 0, 10)
