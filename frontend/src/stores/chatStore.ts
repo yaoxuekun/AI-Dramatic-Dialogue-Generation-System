@@ -15,6 +15,7 @@ export const useChatStore = defineStore('chat', () => {
   const stompClient = ref<Client | null>(null);
   const activeSubscription = ref<StompSubscription | null>(null);
   const subscribedSessionId = ref<number | null>(null);
+  let nextLocalMessageId = -1;
 
   const currentSession = computed(() =>
     sessions.value.find((session) => session.id === currentSessionId.value) || null,
@@ -74,7 +75,10 @@ export const useChatStore = defineStore('chat', () => {
     isSending.value = true;
     try {
       const aiMessage = await chatApi.sendMessage(sessionId, trimmedContent);
-      upsertMessage(aiMessage);
+      if (currentSessionId.value === sessionId) {
+        // The HTTP reply uses 0 as a placeholder, even when history already has a message with that ID.
+        upsertMessage(aiMessage.id === 0 ? { ...aiMessage, id: nextLocalMessageId-- } : aiMessage);
+      }
       await loadSessions();
       return aiMessage;
     } catch (error) {
@@ -185,7 +189,7 @@ export const useChatStore = defineStore('chat', () => {
 
   function createOptimisticUserMessage(sessionId: number, content: string): MessageResponse {
     return {
-      id: -Date.now(),
+      id: nextLocalMessageId--,
       sessionId,
       role: 'user',
       content,
@@ -199,7 +203,7 @@ export const useChatStore = defineStore('chat', () => {
     }
 
     messages.value.push({
-      id: -Date.now(),
+      id: nextLocalMessageId--,
       sessionId,
       role: 'ai',
       content,
