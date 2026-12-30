@@ -205,11 +205,16 @@
                       class="asset-card"
                     >
                       <div class="asset-image">
-                        <img
+                        <button
                           v-if="resolveAssetFileUrl(asset.imageUrl, asset.imagePath)"
-                          :src="resolveAssetFileUrl(asset.imageUrl, asset.imagePath)"
-                          :alt="asset.name"
-                        />
+                          type="button"
+                          class="asset-image-preview"
+                          :aria-label="`放大查看：${asset.name}`"
+                          @click="openAssetImagePreview(asset.id)"
+                        >
+                          <img :src="resolveAssetFileUrl(asset.imageUrl, asset.imagePath)" :alt="asset.name" />
+                          <span class="asset-zoom-label" aria-hidden="true">放大</span>
+                        </button>
                         <span v-else>图片生成中或生成失败</span>
                       </div>
                       <div class="asset-body">
@@ -253,6 +258,16 @@
     <el-empty v-else description="漫剧不存在或无权访问">
       <el-button type="primary" @click="router.push('/stories')">返回列表</el-button>
     </el-empty>
+
+    <el-image-viewer
+      v-if="imagePreview"
+      :url-list="imagePreview.urls"
+      :initial-index="imagePreview.index"
+      teleported
+      hide-on-click-modal
+      show-progress
+      @close="imagePreview = undefined"
+    />
 
     <el-dialog v-model="editDialogVisible" title="编辑漫剧信息" width="520px">
       <el-form label-position="top" :model="editForm">
@@ -510,6 +525,7 @@ const volumeManualForm = reactive({
 });
 const selectedVolumeNumber = ref<number>();
 const selectedSectionId = ref<number>();
+const imagePreview = ref<{ urls: string[]; index: number }>();
 let storyPollingTimer: number | undefined;
 
 const story = computed(() => storyStore.currentStory);
@@ -533,6 +549,7 @@ watch(
   () => {
     selectedVolumeNumber.value = undefined;
     selectedSectionId.value = undefined;
+    imagePreview.value = undefined;
     loadStory();
   },
 );
@@ -786,6 +803,17 @@ function resolveAssetFileUrl(url?: string, path?: string) {
     return '';
   }
   return path.startsWith('/api') ? path : `/api/files/${path.replace(/^\/+/, '')}`;
+}
+
+function openAssetImagePreview(assetId: number) {
+  const images = (section.value?.assets ?? []).flatMap((asset) => {
+    const url = resolveAssetFileUrl(asset.imageUrl, asset.imagePath);
+    return url ? [{ id: asset.id, url }] : [];
+  });
+  const index = images.findIndex((image) => image.id === assetId);
+  if (index !== -1) {
+    imagePreview.value = { urls: images.map((image) => image.url), index };
+  }
 }
 
 function beforeAssetAudioUpload(file: UploadRawFile) {
@@ -1317,6 +1345,32 @@ h3 {
   height: 180px;
   object-fit: cover;
   display: block;
+}
+
+.asset-image-preview {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+
+.asset-image-preview:focus-visible {
+  outline: 3px solid #2563eb;
+  outline-offset: -3px;
+}
+
+.asset-zoom-label {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.82);
+  color: #fff;
+  font-size: 12px;
 }
 
 .asset-body {
