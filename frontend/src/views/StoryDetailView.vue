@@ -74,7 +74,7 @@
               v-if="hasVolumeOutlines"
               v-model="selectedVolumeNumber"
               class="volume-filter"
-              placeholder="选择显示范围"
+              placeholder="选择分卷"
             >
               <el-option
                 v-for="volume in story.volumeOutlines"
@@ -110,12 +110,8 @@
             </el-button>
           </div>
         </div>
-        <div v-if="hasVolumeOutlines" class="volume-list">
-          <article
-            v-for="volume in displayedVolumeOutlines"
-            :key="volume.id"
-            class="volume-card"
-          >
+        <div v-if="volume" class="volume-list">
+          <article class="volume-card">
             <div class="volume-title-row">
               <el-tag type="success" effect="light">第 {{ volume.volumeNumber }} 卷</el-tag>
               <h3>{{ volume.title }}</h3>
@@ -132,33 +128,48 @@
             <p v-if="volume.summary" class="volume-summary">{{ volume.summary }}</p>
             <p v-if="volume.content" class="script-text">{{ volume.content }}</p>
             <p v-if="volume.endingHook" class="ending-hook">卷末钩子：{{ volume.endingHook }}</p>
-            <div v-if="volume.sections?.length" class="volume-section-list">
-              <article
-                v-for="section in volume.sections"
-                :key="section.id"
-                class="volume-section-card"
-              >
-                <div class="volume-title-row">
-                  <el-tag type="primary" effect="light">第 {{ section.sectionNumber }} 节</el-tag>
+            <div v-if="section" class="volume-section-reader">
+              <div class="section-navigation" role="group" aria-label="小节分页">
+                <div class="section-picker">
+                  <label for="story-section-select">小节</label>
+                  <el-select id="story-section-select" v-model="selectedSectionId" placeholder="选择小节">
+                    <el-option
+                      v-for="item in sections"
+                      :key="item.id"
+                      :label="`第 ${item.sectionNumber} 节 · ${item.title}`"
+                      :value="item.id"
+                    />
+                  </el-select>
+                </div>
+                <div class="section-page-controls">
+                  <el-button size="small" :disabled="sectionIndex <= 0" @click="changeSection(-1)">上一节</el-button>
+                  <span class="section-page-count" aria-live="polite">{{ sectionIndex + 1 }} / {{ sections.length }}</span>
+                  <el-button size="small" :disabled="sectionIndex >= sections.length - 1" @click="changeSection(1)">下一节</el-button>
+                </div>
+              </div>
+              <article :key="section.id" class="volume-section-card">
+                <div class="section-card-heading">
                   <h4>{{ section.title }}</h4>
-                  <el-button
-                    type="warning"
-                    plain
-                    size="small"
-                    :loading="storyStore.generatingSectionAssetsSectionId === section.id"
-                    @click="generateSectionAssets(section.id)"
-                  >
-                    {{ section.assets?.length ? '重新生成人物/场景图片' : '生成人物/场景图片' }}
-                  </el-button>
-                  <el-button
-                    type="success"
-                    plain
-                    size="small"
-                    :loading="storyStore.generatingSectionScriptSectionId === section.id"
-                    @click="generateSectionScript(section.id)"
-                  >
-                    {{ section.scripts?.length ? '重新生成故事脚本' : '生成故事脚本' }}
-                  </el-button>
+                  <div class="section-actions">
+                    <el-button
+                      type="warning"
+                      plain
+                      size="small"
+                      :loading="storyStore.generatingSectionAssetsSectionId === section.id"
+                      @click="generateSectionAssets(section.id)"
+                    >
+                      {{ section.assets?.length ? '重新生成人物/场景图片' : '生成人物/场景图片' }}
+                    </el-button>
+                    <el-button
+                      type="success"
+                      plain
+                      size="small"
+                      :loading="storyStore.generatingSectionScriptSectionId === section.id"
+                      @click="generateSectionScript(section.id)"
+                    >
+                      {{ section.scripts?.length ? '重新生成故事脚本' : '生成故事脚本' }}
+                    </el-button>
+                  </div>
                 </div>
                 <p v-if="section.summary" class="volume-summary">{{ section.summary }}</p>
                 <p v-if="section.content" class="script-text">{{ section.content }}</p>
@@ -232,6 +243,7 @@
                 </div>
               </article>
             </div>
+            <p v-else class="section-empty">本卷暂无小节故事。</p>
           </article>
         </div>
         <el-empty v-else description="暂无分卷大纲，点击按钮后会根据剧情大纲自动生成。" />
@@ -497,17 +509,18 @@ const volumeManualForm = reactive({
   volumes: [] as EditableVolumeOutline[],
 });
 const selectedVolumeNumber = ref<number>();
+const selectedSectionId = ref<number>();
 let storyPollingTimer: number | undefined;
 
 const story = computed(() => storyStore.currentStory);
 const hasVolumeOutlines = computed(() => (story.value?.volumeOutlines?.length || 0) > 0);
-const displayedVolumeOutlines = computed(() => {
+const volume = computed(() => {
   const volumes = story.value?.volumeOutlines || [];
-  if (!selectedVolumeNumber.value) {
-    return volumes.length > 0 ? [volumes[0]] : [];
-  }
-  return volumes.filter((volume) => volume.volumeNumber === selectedVolumeNumber.value);
+  return volumes.find((item) => item.volumeNumber === selectedVolumeNumber.value) ?? volumes[0];
 });
+const sections = computed(() => volume.value?.sections ?? []);
+const sectionIndex = computed(() => sections.value.findIndex((item) => item.id === selectedSectionId.value));
+const section = computed(() => sections.value[sectionIndex.value]);
 
 onMounted(loadStory);
 
@@ -519,6 +532,7 @@ watch(
   () => props.id,
   () => {
     selectedVolumeNumber.value = undefined;
+    selectedSectionId.value = undefined;
     loadStory();
   },
 );
@@ -529,6 +543,19 @@ watch(
     syncSelectedVolume();
   },
 );
+
+watch(sections, (items) => {
+  if (!items.some((item) => item.id === selectedSectionId.value)) {
+    selectedSectionId.value = items[0]?.id;
+  }
+}, { immediate: true });
+
+function changeSection(offset: number) {
+  const nextSection = sections.value[sectionIndex.value + offset];
+  if (nextSection) {
+    selectedSectionId.value = nextSection.id;
+  }
+}
 
 async function loadStory() {
   const storyId = Number(props.id);
@@ -1114,10 +1141,59 @@ h3 {
   background: rgba(255, 255, 255, 0.82);
 }
 
-.volume-section-list {
+.volume-section-reader {
   display: grid;
   gap: 12px;
   margin-top: 16px;
+}
+
+.section-navigation,
+.section-picker,
+.section-page-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.section-navigation {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border: 1px solid #dbeafe;
+  border-radius: 16px;
+  background: #f8fbff;
+}
+
+.section-picker {
+  flex: 1 1 250px;
+  min-width: 0;
+  max-width: 460px;
+}
+
+.section-picker label {
+  flex-shrink: 0;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.section-page-controls :deep(.el-button),
+.section-actions :deep(.el-button) {
+  margin: 0;
+}
+
+.section-page-count {
+  min-width: 3.5em;
+  color: #475569;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.section-empty {
+  margin: 16px 0 0;
+  color: #64748b;
+  font-size: 14px;
 }
 
 .volume-section-card {
@@ -1125,6 +1201,23 @@ h3 {
   border: 1px solid rgba(29, 78, 216, 0.14);
   border-radius: 18px;
   background: rgba(240, 249, 255, 0.72);
+}
+
+.section-card-heading,
+.section-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.section-card-heading {
+  justify-content: space-between;
+}
+
+.section-card-heading h4 {
+  margin: 0;
+  color: #172554;
 }
 
 .section-assets {
@@ -1199,7 +1292,7 @@ h3 {
 
 .asset-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
   gap: 12px;
 }
 
@@ -1294,6 +1387,29 @@ h3 {
   .volume-toolbar,
   .volume-filter {
     width: 100%;
+  }
+}
+
+@media (max-width: 600px) {
+  .volume-panel {
+    padding: 16px;
+  }
+
+  .volume-card {
+    padding: 12px;
+  }
+
+  .section-picker {
+    max-width: none;
+  }
+
+  .section-page-controls {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .section-page-controls :deep(.el-button) {
+    min-height: 32px;
   }
 }
 </style>
