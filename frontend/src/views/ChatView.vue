@@ -68,7 +68,7 @@
 
       <InputArea
         :loading="chatStore.isSending"
-        :disabled="chatStore.isLoading || Boolean(pageError)"
+        :disabled="isInitializing || chatStore.isLoading || Boolean(pageError)"
         @send="handleSendMessage"
       />
     </section>
@@ -161,6 +161,7 @@ const chatStore = useChatStore();
 const outlineOptionStore = useOutlineOptionStore();
 const storyStore = useStoryStore();
 const messageContainerRef = ref<HTMLElement>();
+const isInitializing = ref(true);
 const isCreating = ref(false);
 const pageError = ref('');
 const createDialogVisible = ref(false);
@@ -208,6 +209,7 @@ onBeforeUnmount(() => {
 });
 
 async function initializeChatPage() {
+  isInitializing.value = true;
   pageError.value = '';
   try {
     await Promise.all([
@@ -217,6 +219,8 @@ async function initializeChatPage() {
     await syncRouteSession(props.sessionId);
   } catch (error) {
     pageError.value = getErrorMessage(error);
+  } finally {
+    isInitializing.value = false;
   }
 }
 

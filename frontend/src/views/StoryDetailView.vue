@@ -194,7 +194,11 @@
                       class="asset-card"
                     >
                       <div class="asset-image">
-                        <img v-if="resolveAssetImageUrl(asset)" :src="resolveAssetImageUrl(asset)" :alt="asset.name" />
+                        <img
+                          v-if="resolveAssetFileUrl(asset.imageUrl, asset.imagePath)"
+                          :src="resolveAssetFileUrl(asset.imageUrl, asset.imagePath)"
+                          :alt="asset.name"
+                        />
                         <span v-else>图片生成中或生成失败</span>
                       </div>
                       <div class="asset-body">
@@ -204,9 +208,9 @@
                         <h6>{{ asset.name }}</h6>
                         <p v-if="asset.description">{{ asset.description }}</p>
                         <audio
-                          v-if="asset.assetType === 'CHARACTER' && asset.audioUrl"
+                          v-if="asset.assetType === 'CHARACTER' && resolveAssetFileUrl(asset.audioUrl, asset.audioPath)"
                           controls
-                          :src="asset.audioUrl"
+                          :src="resolveAssetFileUrl(asset.audioUrl, asset.audioPath)"
                         />
                         <el-upload
                           v-if="asset.assetType === 'CHARACTER'"
@@ -219,7 +223,7 @@
                             plain
                             :loading="storyStore.uploadingAssetAudioId === asset.id"
                           >
-                            {{ asset.audioUrl ? '替换人物音频' : '上传人物音频' }}
+                            {{ asset.audioUrl || asset.audioPath ? '替换人物音频' : '上传人物音频' }}
                           </el-button>
                         </el-upload>
                       </div>
@@ -444,7 +448,7 @@ import { useRouter } from 'vue-router';
 import CharacterCard from '../components/story/CharacterCard.vue';
 import { useStoryStore } from '../stores/storyStore';
 import { exportStoryDocx } from '../api/storyApi';
-import type { StoryAsset, StoryCharacter, StoryVolumeOutlineUpdateItem } from '../types/story';
+import type { StoryCharacter, StoryVolumeOutlineUpdateItem } from '../types/story';
 
 interface EditableCharacter {
   name: string;
@@ -747,14 +751,14 @@ function assetTypeLabel(assetType?: string) {
   return assetType || '资源';
 }
 
-function resolveAssetImageUrl(asset: StoryAsset) {
-  if (asset.imageUrl) {
-    return asset.imageUrl;
+function resolveAssetFileUrl(url?: string, path?: string) {
+  if (url) {
+    return url;
   }
-  if (!asset.imagePath) {
+  if (!path) {
     return '';
   }
-  return asset.imagePath.startsWith('/api') ? asset.imagePath : `/api/files/${asset.imagePath.replace(/^\/+/, '')}`;
+  return path.startsWith('/api') ? path : `/api/files/${path.replace(/^\/+/, '')}`;
 }
 
 function beforeAssetAudioUpload(file: UploadRawFile) {
@@ -909,19 +913,19 @@ function statusLabel(status?: string) {
     return '修改中';
   }
   if (status === 'volume_pending') {
-    return '分卷处理中';
+    return '待生成分卷';
   }
   if (status === 'volume_story_pending') {
     return '分卷正文生成中';
   }
   if (status === 'volume_section_pending') {
-    return '分卷小节生成中';
+    return '待生成小节';
   }
   if (status === 'section_asset_pending') {
-    return '小节图片生成中';
+    return '待生成图片';
   }
   if (status === 'section_script_pending') {
-    return '故事脚本生成中';
+    return '待生成脚本';
   }
   if (status === 'failed') {
     return '生成失败';

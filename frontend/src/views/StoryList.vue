@@ -28,11 +28,11 @@
         <el-option label="草稿" value="draft" />
         <el-option label="生成中" value="generating" />
         <el-option label="修改中" value="revising" />
-        <el-option label="分卷处理中" value="volume_pending" />
+        <el-option label="待生成分卷" value="volume_pending" />
         <el-option label="分卷正文生成中" value="volume_story_pending" />
-        <el-option label="分卷小节生成中" value="volume_section_pending" />
-        <el-option label="小节图片生成中" value="section_asset_pending" />
-        <el-option label="故事脚本生成中" value="section_script_pending" />
+        <el-option label="待生成小节" value="volume_section_pending" />
+        <el-option label="待生成图片" value="section_asset_pending" />
+        <el-option label="待生成脚本" value="section_script_pending" />
         <el-option label="生成失败" value="failed" />
         <el-option label="已发布" value="published" />
         <el-option label="已归档" value="archived" />
@@ -166,19 +166,19 @@ function statusMeta(status?: string): { label: string; type: 'primary' | 'succes
     return { label: '修改中', type: 'primary' };
   }
   if (status === 'volume_pending') {
-    return { label: '分卷处理中', type: 'primary' };
+    return { label: '待生成分卷', type: 'primary' };
   }
   if (status === 'volume_story_pending') {
     return { label: '分卷正文生成中', type: 'primary' };
   }
   if (status === 'volume_section_pending') {
-    return { label: '分卷小节生成中', type: 'primary' };
+    return { label: '待生成小节', type: 'primary' };
   }
   if (status === 'section_asset_pending') {
-    return { label: '小节图片生成中', type: 'primary' };
+    return { label: '待生成图片', type: 'primary' };
   }
   if (status === 'section_script_pending') {
-    return { label: '故事脚本生成中', type: 'primary' };
+    return { label: '待生成脚本', type: 'primary' };
   }
   if (status === 'failed') {
     return { label: '生成失败', type: 'danger' };

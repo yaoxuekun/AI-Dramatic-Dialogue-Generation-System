@@ -582,7 +582,7 @@ def generate_volume_sections(
         ],
     }
 
-    submit_story_task(conn, task_message, StoryStatus.VOLUME_SECTION_PENDING)
+    submit_story_task(conn, task_message, StoryStatus.GENERATING)
 
     # 6.返回 story
     return get_story_detail(story_id, current_user, conn)
@@ -717,7 +717,7 @@ def generate_section_assets(
         "existingAssets": existing_assets,
     }
 
-    submit_story_task(conn, task_message, StoryStatus.SECTION_ASSET_PENDING)
+    submit_story_task(conn, task_message, StoryStatus.GENERATING)
 
     # 6. 返回story
     return get_story_detail(story_id, current_user, conn)
@@ -800,7 +800,7 @@ def generate_section_script(
     }
 
     # 5. 投递到 RabbitMQ
-    submit_story_task(conn, task_message, StoryStatus.SECTION_SCRIPT_PENDING)
+    submit_story_task(conn, task_message, StoryStatus.GENERATING)
 
     # 6. 返回最新数据
     return get_story_detail(story_id, current_user, conn)
